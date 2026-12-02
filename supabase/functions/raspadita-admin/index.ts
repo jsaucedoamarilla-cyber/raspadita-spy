@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const PIN_HASH = "ebf6ad02be72aeea2dc4b9efc9f6e07a1e8aeefc5c1a4630c73ac1a33996eb27";
+const PIN_HASH = Deno.env.get("ADMIN_PIN_HASH") || "";
 const headers = { apikey: KEY, Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-admin-session", "Access-Control-Allow-Methods": "POST, OPTIONS", "Content-Type": "application/json" };
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status, headers:cors});
@@ -36,6 +36,7 @@ Deno.serve(async req => {
   if(action==="login") {
    const attempts=await db(`raspadita_admin_login_attempts?ip_hash=eq.${ipHash}&attempted_at=gte.${encodeURIComponent(new Date(Date.now()-15*60*1000).toISOString())}&succeeded=eq.false&select=id`);
    if(attempts.length>=8) return json({ok:false,error:"Demasiados intentos. Esperá 15 minutos."},429);
+   if(!PIN_HASH) return json({ok:false,error:"Falta configurar ADMIN_PIN_HASH en Supabase (Edge Functions → Secrets)."},500);
    const good=await hash(String(body.pin||""))===PIN_HASH;
    await db("raspadita_admin_login_attempts",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({ip_hash:ipHash,succeeded:good})});
    if(!good) return json({ok:false,error:"PIN incorrecto"},401);
