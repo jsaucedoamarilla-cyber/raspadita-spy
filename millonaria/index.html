@@ -524,7 +524,7 @@
       <p id="result-msg"></p>
       <p id="result-hint" style="font-size:.85rem;font-weight:700;color:var(--gold);margin-top:8px;display:none"></p>
       <button id="btn-home" onclick="event.stopPropagation();showStart()" style="display:none;margin-top:10px;padding:10px 16px;border:0;border-radius:12px;background:rgba(255,255,255,.14);color:#fff;font-weight:700;font-size:.9rem;font-family:inherit">⬅ Mis boletas</button>
-      <a id="btn-notify" class="st-btn wa" target="_blank" rel="noopener" href="#" onclick="event.stopPropagation()" style="display:none;margin-top:10px">📲 Avisar a la vendedora por WhatsApp</a>
+      <a id="btn-notify" class="st-btn wa" target="_blank" rel="noopener" href="#" onclick="event.stopPropagation()" style="display:none;margin-top:10px">📲 Avisar por WhatsApp</a>
     </div>
 
     <div class="bonus-row" id="bonus-row">
@@ -1037,7 +1037,7 @@
       const pt = document.getElementById("result-prize").textContent || "Seguí participando";
       recordResult(pt);
       const nb = document.getElementById("btn-notify");
-      if (IS_CLIENT && CM[3]) { nb.style.display = "block"; nb.href = "https://wa.me/" + CM[3] + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + document.getElementById("ticket-id").textContent + ": " + pt); } else { nb.style.display = "none"; }
+      if (IS_CLIENT) { nb.style.display = "block"; nb.href = "https://wa.me/" + waTo() + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + document.getElementById("ticket-id").textContent + ": " + pt); } else { nb.style.display = "none"; }
       document.getElementById("btn-home").style.display = SELLER_MODE ? "" : IS_CLIENT ? "none" : "";
       save();
     }
@@ -1268,14 +1268,16 @@
       document.getElementById("btn-girar").disabled = !!roulette;
       if (roulette) {
         const nb = document.getElementById("btn-notify");
-        if (CM && CM[3]) {
+        if (CM) {
           nb.style.display = "block";
-          nb.href = "https://wa.me/" + CM[3] + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + pad(DB_TICKET) + ": 🎡 Ruleta: " + roulette.outcome_label);
+          nb.href = "https://wa.me/" + waTo() + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + pad(DB_TICKET) + ": 🎡 Ruleta: " + roulette.outcome_label);
         }
       }
       toast("Resultado recuperado: esta boleta ya fue raspada");
     }
 
+    const WHATSAPP_CONTACT = "595976782517"; // +595 976 782517
+    function waTo() { return (CM && CM[3]) ? CM[3] : WHATSAPP_CONTACT; }
     // Start
     const GAME_BASE = location.href.split("?")[0];
     const URLP = new URLSearchParams(location.search);
@@ -1351,7 +1353,7 @@
       const pt = "🎡 Ruleta: " + text;
       if (P && !IS_CLIENT && S.curNum) { P.res[S.curNum] = pt; saveP(); }
       const nb = document.getElementById("btn-notify");
-      if (IS_CLIENT && CM[3]) { nb.style.display = "block"; nb.href = "https://wa.me/" + CM[3] + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + document.getElementById("ticket-id").textContent + ": " + pt); }
+      if (IS_CLIENT) { nb.style.display = "block"; nb.href = "https://wa.me/" + waTo() + "?text=" + encodeURIComponent("¡Hola! Raspé mi boleta N° " + document.getElementById("ticket-id").textContent + ": " + pt); }
     }
     function customerUrl(token) { return SPIN_URL + "?action=customer-page&token=" + encodeURIComponent(String(token || "")); }
     function waMsg() {
