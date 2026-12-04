@@ -911,7 +911,7 @@ body.ticket .hide-t,body.ticket .prizes-section:nth-of-type(1){display:none!impo
         <button class="qty" onclick="buyMany(3)">3</button><button class="qty" onclick="buyMany(5)">5</button><button class="qty" onclick="buyMany(10)">10</button><button class="qty" onclick="buyMany(20)">20</button>
       </div>
       <div class="actions" style="margin-top:10px">
-        <button class="btn btn-secondary" style="flex:1;background:rgba(37,211,102,0.15);border-color:rgba(37,211,102,0.4)" onclick="openWhatsApp()">💬 Contactar 0984 363 598</button>
+        <button class="btn btn-secondary" style="flex:1;background:rgba(37,211,102,0.15);border-color:rgba(37,211,102,0.4)" onclick="openWhatsApp()">💬 Contactar +595 976 782 517</button>
       </div>
 
       <div class="info-bar" style="display:none">
@@ -963,7 +963,7 @@ body.ticket .hide-t,body.ticket .prizes-section:nth-of-type(1){display:none!impo
     <p>Solo para mayores de 18 años · Juego responsable</p>
     <p style="margin-top:10px">
       <a href="#" onclick="openWhatsApp();return false;" style="display:inline-flex;align-items:center;gap:6px;background:#25D366;color:#fff;padding:10px 18px;border-radius:50px;font-weight:700;text-decoration:none;font-size:0.9rem;">
-        💬 WhatsApp 0984 363 598
+        💬 WhatsApp +595 976 782 517
       </a>
     </p>
     <p style="margin-top:12px">© 2026 · Hecho con ❤️ para San Pedro</p>
@@ -1014,7 +1014,7 @@ body.ticket .hide-t,body.ticket .prizes-section:nth-of-type(1){display:none!impo
   <script>// ===== Configuración del pozo =====
 const TICKET_PRICE = 5000;
 const TOTAL_TICKETS = 5000;
-const WHATSAPP = '595984363598'; // 0984 363 598 (Paraguay)
+const WHATSAPP = '595976782517'; // +595 976 782 517 (Paraguay)
 
 // ★ IMPORTANTE: URL pública HTTPS donde está subido este HTML (sin / al final).
 // Ejemplo: 'https://tu-usuario.github.io/raspadita' o 'https://raspadita.netlify.app'
@@ -1158,13 +1158,13 @@ window.closeModal=id=>{const e=$(id);if(e)e.style.display='none';};
 window.shareGame=()=>{if(token)shareText(location.href);else alert('Pedí primero tu enlace personal a la vendedora.');};
 window.playSellerTicket=()=>alert('Para jugar, abrí el enlace personal de una boleta asignada por administración.');
 window.buyMany=()=>alert('Las boletas se compran con la vendedora. Cada una tiene su propio enlace.');
-window.openWhatsApp=()=>{location.href='https://wa.me/595984363598?text='+encodeURIComponent('Hola, quiero información sobre Raspadita San Pedro del Ycuamandyyú.');};
+window.openWhatsApp=()=>{location.href='https://wa.me/595976782517?text='+encodeURIComponent('Hola, quiero información sobre Raspadita San Pedro del Ycuamandyyú.');};
 window.resetPool=()=>alert('El inventario central no se reinicia desde este dispositivo.');
 window.installApp=()=>{};
 window.claimPrize=()=>shareText('Quiero reclamar mi premio de Raspadita San Pedro. '+location.href);
 window.newGame=()=>alert('Cada boleta tiene un enlace único. Pedí otra boleta a tu vendedora.');
 window.copyWa=()=>{const a=$('waLink');if(a)navigator.clipboard?.writeText(a.href);};
-function shareText(text){const url='https://wa.me/595984363598?text='+encodeURIComponent(text);window.open(url,'_blank');}
+function shareText(text){const url='https://wa.me/595976782517?text='+encodeURIComponent(text);window.open(url,'_blank');}
 init();
 })();
 </script>
