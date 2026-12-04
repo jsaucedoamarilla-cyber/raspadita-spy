@@ -757,6 +757,7 @@ body.light{--bg-dark:#f6f1ff;--bg-card:#fff;--purple:#e6dcf7;--purple-light:#d8c
 .result-box{margin:14px 0;padding:16px;border-radius:16px;text-align:center;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05)}
 .result-box.win{border-color:var(--gold);background:rgba(255,193,7,.12);box-shadow:0 0 24px rgba(255,193,7,.25)}
 .result-box h3{margin-bottom:8px}.result-box p{margin-bottom:12px}
+.wheel-game{display:flex;flex-direction:column;align-items:center;gap:12px;padding:10px 0}.wheel-disc{width:min(66vw,250px);height:min(66vw,250px);border-radius:50%;border:8px solid #f5c542;box-shadow:0 0 0 4px #512c69,0 8px 24px #0008;background:conic-gradient(#f44336 0 45deg,#ffca28 45deg 90deg,#2196f3 90deg 135deg,#4caf50 135deg 180deg,#9c27b0 180deg 225deg,#ff9800 225deg 270deg,#e91e63 270deg 315deg,#00bcd4 315deg 360deg);display:grid;place-items:center;position:relative}.wheel-disc:before{content:'🎡';font-size:54px;background:#fff;border:5px solid #f5c542;border-radius:50%;width:78px;height:78px;display:grid;place-items:center;box-shadow:0 3px 10px #0006}.wheel-pointer{font-size:30px;line-height:1;margin-bottom:-20px;z-index:2;color:#ffd54f;text-shadow:0 2px 4px #000}.wheel-spin-btn{width:100%;max-width:320px;background:linear-gradient(145deg,#ffe082,#ffc107);color:#24102f;border:0;border-radius:13px;padding:14px;font-size:17px;font-weight:900;cursor:pointer}.wheel-result{font-size:1.15rem;font-weight:900;color:#ffe082;padding:12px;border-radius:12px;background:#ffffff14;width:100%;box-sizing:border-box}
 .ticket-animal-showcase{position:absolute;inset:0;margin:0;padding:10px;box-sizing:border-box;border-radius:16px;text-align:center;background:linear-gradient(145deg,#321653,#170d2b);border:0;box-shadow:inset 0 0 18px rgba(255,193,7,.12);z-index:1;display:flex;flex-direction:column;justify-content:center;gap:8px}
 .ticket-animal-title{font-weight:900;color:#ffe082;font-size:1.05rem;margin-bottom:6px;text-shadow:0 2px 8px rgba(255,193,7,.35)}
 .ticket-animal-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:7px;max-width:380px;width:100%;height:100%;align-content:stretch;justify-content:stretch;margin:0 auto;min-height:0;flex:1}
@@ -1002,7 +1003,8 @@ const PRIZE_CONFIG = [
   { id: 8,  emoji: '💎', label: '₲ 500.000',  sub: 'Gran premio' },
   { id: 9,  emoji: '🎉', label: '₲ 1.000.000', sub: '¡Súper premio!' },
   { id: 10, emoji: '👑', label: '₲ 2.000.000', sub: '¡JACKPOT!' },
-  { id: 11, emoji: '😢', label: 'Seguí participando', sub: '¡Casi!' }
+  { id: 11, emoji: '😢', label: 'Seguí participando', sub: '¡Casi!' },
+  { id: 12, emoji: '🎡', label: '¡Ganaste una jugada en la ruleta!', sub: 'Girás la ruleta para descubrir tu premio' }
 ];
 
 // ===== Estado =====
@@ -1687,6 +1689,7 @@ function copyWa() {
   const sha = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)));
   const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
   let T = null;
+  let savedWheelResult = null;
 
   window.initPool = function () {
     try { theme = (JSON.parse(localStorage.getItem('spy_pool_v2') || '{}')).theme || 'dark'; } catch (e) {}
@@ -1737,8 +1740,9 @@ function copyWa() {
       T = { n: data.ticket_number, code: data.prize_claim_code || '' };
       currentCode = T.code;
       currentPrize = getPrizeById(Number(data.prize_id));
-      setPrizeStickers(currentPrize);
       if (!currentPrize) throw new Error('Premio inválido en el servidor');
+      if (Number(data.prize_id) !== 12) setPrizeStickers(currentPrize);
+      else { $('prizeEmoji').textContent='🎡'; $('prizeLabel').textContent='¡JUGADA EN LA RULETA!'; $('prizeSub').textContent='Tocá GIRAR para descubrir tu resultado'; }
       _rev();
       try { localStorage.setItem(KEY, '1'); } catch (e) {}
       showBox();
@@ -1761,11 +1765,31 @@ function copyWa() {
     const p = currentPrize, win = p.id !== 11, b = $('resultBox');
     b.style.display = 'block';
     b.className = 'result-box ' + (win ? 'win' : 'lose');
+    if (p.id === 12) { renderWheelBox(); return; }
     b.innerHTML = win
       ? '<h3>' + p.emoji + ' ¡Ganaste ' + (p.id === 1 ? 'una boleta gratis' : p.label) + '!</h3>' + (p.id === 1 ? '' : '<p>Tu código: <b>' + T.code + '</b></p>') +
         '<button class="btn btn-primary" style="width:100%;background:linear-gradient(145deg,#25D366,#128C7E);color:#fff" onclick="claimPrize()">💬 ' + (p.id === 1 ? 'Reclamar mi boleta gratis' : 'Reclamar mi premio') + '</button>'
       : '<h3>😢 Esta boleta no tiene premio</h3><p>¡Gracias por participar! Probá con otra boleta.</p>';
   }
+  function renderWheelBox() {
+    const b=$('resultBox'), r=savedWheelResult;
+    b.style.display='block'; b.className='result-box win';
+    const label=r && r.label ? r.label : '';
+    const again=r && r.type==='again';
+    b.innerHTML='<h3>🎡 ¡BOLETA CON RULETA!</h3><p>Tu boleta habilitó una jugada. Girá para descubrir qué te toca.</p><div class="wheel-game"><div class="wheel-pointer">▼</div><div class="wheel-disc" aria-label="Ruleta de premios"></div>'+
+      (r ? '<div class="wheel-result">'+(label==='NADA'?'😢 SALIÓ NADA':label==='OTRA JUGADA'?'🎉 ¡OTRA JUGADA!': '🏆 '+label)+'</div>' : '')+
+      ( !r || again ? '<button id="spinWheelButton" class="wheel-spin-btn" onclick="spinRoulette()">🎡 '+(again?'GIRAR OTRA VEZ':'GIRAR LA RULETA')+'</button>' : '')+
+      '</div>';
+  }
+  window.spinRoulette = async function() {
+    const btn=$('spinWheelButton'); if(btn){btn.disabled=true;btn.textContent='🎡 GIRANDO…';}
+    try {
+      const response=await fetch('https://qnnbqkgtndpvkswcfjgv.supabase.co/functions/v1/raspadita-scratch',{method:'POST',headers:{'Content-Type':'application/json','apikey':'sb_publishable_ShUbQHZeEXBIa2YorXGhLQ_7shsqN_R'},body:JSON.stringify({action:'spin',token:TOKEN})});
+      const data=await response.json();
+      if(!response.ok||!data.ok) throw new Error(data.error||'No se pudo girar la ruleta');
+      savedWheelResult=data.wheel_result||null; renderWheelBox();
+    } catch(e) { alert(e.message||'No se pudo conectar con la ruleta. Intentá nuevamente.'); if(btn){btn.disabled=false;btn.textContent='🎡 GIRAR LA RULETA';} }
+  };
 
   document.addEventListener('DOMContentLoaded', async function () {
     if (!TOKEN) {
@@ -1825,9 +1849,11 @@ function copyWa() {
       });
       if (data.scratched) {
         currentPrize = getPrizeById(Number(data.prize_id));
-        setPrizeStickers(currentPrize);
-        currentCode = T.code;
         if (!currentPrize) throw new Error('Premio inválido');
+        if (Number(data.prize_id) !== 12) setPrizeStickers(currentPrize);
+        else { $('prizeEmoji').textContent='🎡'; $('prizeLabel').textContent='¡JUGADA EN LA RULETA!'; $('prizeSub').textContent='Tu boleta tiene una jugada disponible'; }
+        savedWheelResult=data.wheel_result||null;
+        currentCode = T.code;
         isRevealed = true;
         cv.style.display = 'none';
         cv.style.pointerEvents = 'none';
