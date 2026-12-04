@@ -1,6 +1,6 @@
 /* Raspadita SPY - Service Worker. Cache versionado para no servir una raspadita vieja. */
-const CACHE = 'raspadita-spy-v9';
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'raspadita-spy-v10';
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './vendedora.html', './admin.html'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
