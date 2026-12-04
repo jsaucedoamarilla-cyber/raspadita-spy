@@ -46,15 +46,18 @@ async function refreshPlayTracking(){
   const d=await api('play_tracking');
   const t=Array.isArray(d.tickets)?d.tickets:[];
   const played=t.filter(x=>x.scratched===true);
-  const wins=played.filter(x=>Number(x.prize_amount||0)>0 || (x.prize_kind && !/^(none|sin premio|no premio)$/i.test(String(x.prize_kind))));
-  const noWins=played.filter(x=>Number(x.prize_amount||0)<=0 && (!x.prize_kind || /^(none|sin premio|no premio)$/i.test(String(x.prize_kind))));
-  const paid=played.filter(x=>x.claimed===true);
-  const wheel=Number(d.wheel_count||0);
+  // Los premios en efectivo y las activaciones de ruleta son categorías separadas.
+  // Una boleta que habilita la ruleta no cuenta como premio ganado en este resumen.
+  const wins=played.filter(x=>Number(x.prize_amount||0)>0);
+  const wheelTickets=played.filter(x=>String(x.prize_kind||'').toLowerCase()==='wheel' || x.result?.roulette_activated===true || x.result?.ruleta_activada===true);
+  const noWins=played.filter(x=>Number(x.prize_amount||0)<=0 && !wheelTickets.includes(x));
+  const paid=played.filter(x=>x.claimed===true && Number(x.prize_amount||0)>0);
+  const wheel=Math.max(wheelTickets.length,Number(d.wheel_count||0));
   $('ptPlayed').textContent=Number(d.played_count ?? played.length).toLocaleString('es-PY');
   $('ptWins').textContent=wins.length.toLocaleString('es-PY');
   $('ptNoWins').textContent=noWins.length.toLocaleString('es-PY');
   $('ptWheel').textContent=wheel.toLocaleString('es-PY');
-  $('ptAmount').textContent=money(played.reduce((n,x)=>n+Number(x.prize_amount||0),0));
+  $('ptAmount').textContent=money(wins.reduce((n,x)=>n+Number(x.prize_amount||0),0));
   $('ptPaid').textContent=money(paid.reduce((n,x)=>n+Number(x.prize_amount||0),0));
   $('ptPaidRows').innerHTML=paid.length?paid.sort((a,b)=>Number(a.ticket_number)-Number(b.ticket_number)).map(x=>'<tr><td>N.º '+String(x.ticket_number).padStart(4,'0')+'</td><td>'+money(x.prize_amount)+'</td><td>'+esc(x.seller_name||'—')+'</td><td>'+esc(date(x.paid_at))+'</td><td><strong class="prize">PAGADO</strong></td></tr>').join(''):'<tr><td colspan="5">Todavía no hay premios pagados.</td></tr>';
   $('ptUpdated').textContent='Última actualización: '+new Date().toLocaleString('es-PY');
