@@ -11,7 +11,8 @@
 <div class="wrap">
 <div id="message" class="notice hidden" role="status"></div>
 <section id="login" class="card" style="max-width:440px;margin:28px auto"><h2>🔐 Entrada de administrador</h2><p class="tiny">Ingresá el PIN privado para administrar las boletas.</p><form id="loginForm"><label for="pin">PIN de administrador</label><input id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required placeholder="Ingresar PIN"><button id="loginBtn">Entrar al panel</button></form></section>
-<main id="dashboard" class="hidden">\n<section class="card" id="playTracking"><h2>📊 Seguimiento de jugadas</h2><p class="tiny">Control en tiempo real de boletas jugadas, premios y pagos. Se actualiza cada 30 segundos.</p><div class="stats"><div class="stat"><span>Boletas jugadas</span><b id="ptPlayed">Cargando…</b></div><div class="stat"><span>Con premio</span><b id="ptWins">Cargando…</b></div><div class="stat"><span>Sin premio</span><b id="ptNoWins">Cargando…</b></div><div class="stat"><span>Activaron ruleta</span><b id="ptWheel">Cargando…</b></div><div class="stat"><span>Importe de premios</span><b id="ptAmount">Cargando…</b></div><div class="stat"><span>Premios pagados</span><b id="ptPaid">Cargando…</b></div></div><p id="ptUpdated" class="tiny">Consultando servidor…</p><p id="ptMsg" class="notice error hidden"></p></section>
+<main id="dashboard" class="hidden">\n<section class="card" id="playTracking"><h2>📊 Seguimiento de jugadas</h2><p class="tiny">Control en tiempo real de boletas jugadas, premios y pagos. Se actualiza cada 30 segundos.</p><div class="stats"><div class="stat"><span>Boletas jugadas</span><b id="ptPlayed">Cargando…</b></div><div class="stat"><span>Con premio</span><b id="ptWins">Cargando…</b></div><div class="stat"><span>Sin premio</span><b id="ptNoWins">Cargando…</b></div><div class="stat"><span>Activaron ruleta</span><b id="ptWheel">Cargando…</b></div><div class="stat"><span>Importe de premios</span><b id="ptAmount">Cargando…</b></div><div class="stat"><span>Premios pagados</span><b id="ptPaid">Cargando…</b></div></div><p id="ptUpdated" class="tiny">Consultando servidor…</p>
+<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Boleta</th><th>Premio</th><th>Vendedora</th><th>Fecha de pago</th><th>Estado</th></tr></thead><tbody id="ptPaidRows"><tr><td colspan="5">Consultando pagos…</td></tr></tbody></table></div><p id="ptMsg" class="notice error hidden"></p></section>
 <div class="card"><p class="tiny">Este aviso es solo para el panel privado. La raspadita pública no muestra cantidades ni distribución de premios.</p></div>
 <div class="card"><div class="topline"><div><h2 style="margin-bottom:4px">Resumen general</h2><div class="tiny">Precio de venta configurado: ₲ 5.000 por boleta</div></div><div class="actions"><button id="refresh" class="secondary">Actualizar</button><button id="logout" class="danger">Salir</button></div></div><div id="stats" class="stats" style="margin-top:14px"></div></div>
 <div class="split">
@@ -44,16 +45,18 @@ async function refreshPlayTracking(){
  try{
   const d=await api('play_tracking');
   const t=Array.isArray(d.tickets)?d.tickets:[];
-  const played=t.filter(x=>x.jugada===true);
-  const wins=played.filter(x=>Number(x.premio||0)>0 || (x.tipo_premio && !/SIN_PREMIO|NINGUNO|NO_PREMIO/i.test(String(x.tipo_premio))));
-  const noWins=played.filter(x=>!(Number(x.premio||0)>0) && (!x.tipo_premio || /SIN_PREMIO|NINGUNO|NO_PREMIO/i.test(String(x.tipo_premio))));
+  const played=t.filter(x=>x.scratched===true);
+  const wins=played.filter(x=>Number(x.prize_amount||0)>0 || (x.prize_kind && !/^(none|sin premio|no premio)$/i.test(String(x.prize_kind))));
+  const noWins=played.filter(x=>Number(x.prize_amount||0)<=0 && (!x.prize_kind || /^(none|sin premio|no premio)$/i.test(String(x.prize_kind))));
+  const paid=played.filter(x=>x.claimed===true);
   const wheel=Number(d.wheel_count||0);
   $('ptPlayed').textContent=Number(d.played_count ?? played.length).toLocaleString('es-PY');
   $('ptWins').textContent=wins.length.toLocaleString('es-PY');
   $('ptNoWins').textContent=noWins.length.toLocaleString('es-PY');
   $('ptWheel').textContent=wheel.toLocaleString('es-PY');
-  $('ptAmount').textContent=money(played.reduce((n,x)=>n+Number(x.premio||0),0));
-  $('ptPaid').textContent=money(played.filter(x=>x.pagado===true).reduce((n,x)=>n+Number(x.premio||0),0));
+  $('ptAmount').textContent=money(played.reduce((n,x)=>n+Number(x.prize_amount||0),0));
+  $('ptPaid').textContent=money(paid.reduce((n,x)=>n+Number(x.prize_amount||0),0));
+  $('ptPaidRows').innerHTML=paid.length?paid.sort((a,b)=>Number(a.ticket_number)-Number(b.ticket_number)).map(x=>'<tr><td>N.º '+String(x.ticket_number).padStart(4,'0')+'</td><td>'+money(x.prize_amount)+'</td><td>'+esc(x.seller_name||'—')+'</td><td>'+esc(date(x.paid_at))+'</td><td><strong class="prize">PAGADO</strong></td></tr>').join(''):'<tr><td colspan="5">Todavía no hay premios pagados.</td></tr>';
   $('ptUpdated').textContent='Última actualización: '+new Date().toLocaleString('es-PY');
   $('ptMsg').classList.add('hidden');
  }catch(e){
