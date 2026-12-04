@@ -39,6 +39,8 @@ jobs:
           cp millonaria/index.html "$WWW/millonaria/index.html"
           cp millonaria-vendedora.html "$WWW/millonaria-vendedora.html"
           cp san-pedro/icons/icon-192.png "$WWW/icon-192.png"
+          # En la APK el HTML se ejecuta localmente dentro de la app; no mostrar la advertencia pensada para archivos abiertos manualmente.
+          sed -i 's|</style>|#hostWarn{display:none!important}</style>|' "$WWW/san-pedro/index.html"
           sed -i 's|href="./">Volver al juego|href="index.html">Volver al juego|g' "$WWW/san-pedro/vendedora.html"
           sed -i 's|https://jsaucedoamarilla-cyber.github.io/raspadita-spy/index.html|https://jsaucedoamarilla-cyber.github.io/raspadita-spy/san-pedro/index.html|g' "$WWW/san-pedro/vendedora.html"
           cat > "$WWW/selector.html" <<'EOF'
@@ -49,8 +51,6 @@ jobs:
           </style></head><body><main class="wrap"><h1>🎟️ RASPADITAS · VENDEDORA</h1><p>Elegí el juego al que querés entrar.</p>
           <a class="card sp" href="san-pedro/vendedora.html"><strong>🟡 Raspadita San Pedro del Ycuamandyyú</strong><span>Ingresar con número de vendedora y PIN. Tus boletas y ventas.</span></a>
           <a class="card mi" href="millonaria-vendedora.html"><strong>🎡 Raspadita Millonaria</strong><span>Ingresar con usuario y contraseña. Tus boletas y ruleta.</span></a>
-          <a class="admin" href="https://jsaucedoamarilla-cyber.github.io/raspadita-spy/san-pedro/admin.html">Panel administrador · San Pedro</a>
-          <a class="admin" href="https://jsaucedoamarilla-cyber.github.io/raspadita-spy/millonaria/admin.html">Panel administrador · Millonaria</a>
           <p class="foot">Cada juego usa su propio acceso y su propia base de datos.</p></main></body></html>
           EOF
           cat > "$WWW/index.html" <<'EOF'
