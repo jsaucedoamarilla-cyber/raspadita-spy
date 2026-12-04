@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const PIN_HASH = Deno.env.get("ADMIN_PIN_HASH") || "";
+const PIN_HASH = "ebf6ad02be72aeea2dc4b9efc9f6e07a1e8aeefc5c1a4630c73ac1a33996eb27";
 const headers = { apikey: KEY, Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-admin-session", "Access-Control-Allow-Methods": "POST, OPTIONS", "Content-Type": "application/json" };
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status, headers:cors});
@@ -36,7 +36,6 @@ Deno.serve(async req => {
   if(action==="login") {
    const attempts=await db(`raspadita_admin_login_attempts?ip_hash=eq.${ipHash}&attempted_at=gte.${encodeURIComponent(new Date(Date.now()-15*60*1000).toISOString())}&succeeded=eq.false&select=id`);
    if(attempts.length>=8) return json({ok:false,error:"Demasiados intentos. Esperá 15 minutos."},429);
-   if(!PIN_HASH) return json({ok:false,error:"Falta configurar ADMIN_PIN_HASH en Supabase (Edge Functions → Secrets)."},500);
    const good=await hash(String(body.pin||""))===PIN_HASH;
    await db("raspadita_admin_login_attempts",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({ip_hash:ipHash,succeeded:good})});
    if(!good) return json({ok:false,error:"PIN incorrecto"},401);
@@ -65,23 +64,25 @@ Deno.serve(async req => {
   if(action==="logout") { await db(`raspadita_admin_sessions?token_hash=eq.${await hash(token)}`,{method:"DELETE"}); return json({ok:true}); }
   if(action==="seller_summary") {
    if(role!=="seller"||!sellerId) return json({ok:false,error:"Esta opción es solo para una sesión de vendedora."},403);
-   const [seller,assignments,remittances,links,tickets]=await Promise.all([
+   const [seller,assignments,remittances,links,tickets,wheels]=await Promise.all([
     db(`raspadita_sellers?id=eq.${sellerId}&select=id,name,active`),
     db(`raspadita_seller_assignments?seller_id=eq.${sellerId}&select=ticket_number,status,assigned_at,sold_at,sold_amount,note&order=ticket_number.asc`),
     db(`raspadita_seller_remittances?seller_id=eq.${sellerId}&select=amount,note,received_at&order=received_at.desc`),
     db("raspadita_ticket_links?select=ticket_number,issued_at&order=ticket_number.asc"),
-    db("raspadita_tickets?select=ticket_number,scratched,prize_label,prize_amount,prize_kind,claimed")
+    db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
+    db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,pagado,pagado_en&boleta_id=not.is.null")
    ]);
    if(!seller.length||!seller[0].active) return json({ok:false,error:"La cuenta de vendedora está inactiva."},403);
    const assignedNums=new Set(assignments.map((a:any)=>a.ticket_number));
    const ownLinks=links.filter((x:any)=>assignedNums.has(x.ticket_number));
-   const byNum=new Map(tickets.map((t:any)=>[t.ticket_number,t]));
+   const wheelByTicket=new Map(wheels.map((w:any)=>[Number(w.boleta_id),{wheel_id:Number(w.id),wheel_result:String(w.resultado||""),wheel_amount:Number(w.premio||0),wheel_paid:w.pagado===true,wheel_paid_at:w.pagado_en||null}]));
+   const byNum=new Map(tickets.map((t:any)=>[Number(t.id),{ticket_number:Number(t.id),scratched:t.jugada===true,claimed:t.pagado===true,prize_label:Number(t.premio||t.resultado?.prize_amount||0)>0?("Gs. "+Number(t.premio||t.resultado?.prize_amount||0).toLocaleString("es-PY")):(String(t.tipo_premio||"").toUpperCase().includes("GRATIS")?"BOLETA GRATIS":(String(t.tipo_premio||"").toUpperCase().includes("RULETA")?"RULETA":"SIN PREMIO")),prize_amount:Number(t.premio||t.resultado?.prize_amount||0),prize_kind:Number(t.premio||t.resultado?.prize_amount||0)>0?"cash":"none",paid_at:t.pagado_en||null,wheel:wheelByTicket.get(Number(t.id))||null}]));
    const sold=assignments.filter((a:any)=>a.status==="sold");
    const revenue=sold.reduce((s:number,a:any)=>s+Number(a.sold_amount||5000),0);
    const remitted=remittances.reduce((s:number,a:any)=>s+Number(a.amount),0);
-   return json({ok:true,seller:seller[0],assignments:assignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed,prize_label:t.prize_label,prize_amount:t.prize_amount,prize_kind:t.prize_kind}:null};}),remittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:assignments.length,ticket_links:ownLinks});
+   return json({ok:true,seller:seller[0],assignments:assignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed,prize_label:t.prize_label,prize_amount:t.prize_amount,prize_kind:t.prize_kind,wheel:t.wheel}:null};}),remittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:assignments.length,ticket_links:ownLinks});
   }
-  if(role!=="admin" && !["seller_mark_sold","seller_issue_link"].includes(action)) return json({ok:false,error:"No tenés permiso para esa operación."},403);
+  if(role!=="admin" && !["seller_mark_sold","seller_issue_link","seller_mark_prize_paid","seller_mark_wheel_paid"].includes(action)) return json({ok:false,error:"No tenés permiso para esa operación."},403);
   if(action==="seller_issue_link") {
    if(role!=="seller"||!sellerId) return json({ok:false,error:"Esta opción es solo para una vendedora."},403);
    const n=Number(body.ticket_number);
@@ -106,16 +107,133 @@ Deno.serve(async req => {
    await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"ticket_sold",ticket_number:n,event_detail:{seller_id:sellerId,amount:5000,source:"seller"}})});
    return json({ok:true});
   }
+  if(action==="seller_mark_prize_paid") {
+   if(role!=="seller"||!sellerId) return json({ok:false,error:"Esta opción es solo para una sesión de vendedora."},403);
+   const n=Number(body.ticket_number);
+   if(!Number.isInteger(n)||n<1||n>5000) return json({ok:false,error:"Número de boleta inválido."},400);
+   const assigned=await db(`raspadita_seller_assignments?ticket_number=eq.${n}&seller_id=eq.${sellerId}&select=ticket_number&limit=1`);
+   if(!assigned.length) return json({ok:false,error:"Esa boleta no está asignada a tu cuenta."},403);
+   const found=await db(`boletas?id=eq.${n}&select=id,jugada,premio,tipo_premio,pagado,pagado_en,resultado&limit=1`);
+   if(!found.length) return json({ok:false,error:"No se encontró el premio en el registro de boletas."},404);
+   const b=found[0], amount=Number(b.premio||b.resultado?.prize_amount||0);
+   if(b.jugada!==true) return json({ok:false,error:"La boleta todavía no fue raspada."},409);
+   if(amount<=0) return json({ok:false,error:"Esta boleta no tiene un premio en efectivo para marcar como pagado."},409);
+   if(b.pagado===true) return json({ok:true,already_paid:true,paid_at:b.pagado_en||null,amount});
+   const paidAt=new Date().toISOString();
+   const updated=await rows(`boletas?id=eq.${n}&pagado=eq.false`,{method:"PATCH",body:JSON.stringify({pagado:true,pagado_en:paidAt}),headers:{Prefer:"return=representation"}});
+   if(!updated.length) {
+    const check=await db(`boletas?id=eq.${n}&select=pagado,pagado_en&limit=1`);
+    if(check.length&&check[0].pagado===true) return json({ok:true,already_paid:true,paid_at:check[0].pagado_en||null,amount});
+    return json({ok:false,error:"No se pudo confirmar el registro del pago. Actualizá e intentá otra vez."},409);
+   }
+   await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"prize_paid",ticket_number:n,event_detail:{seller_id:sellerId,amount,paid_at:paidAt,source:"seller"}})});
+   return json({ok:true,already_paid:false,paid_at:paidAt,amount});
+  }
+  if(action==="seller_mark_wheel_paid") {
+   if(role!=="seller"||!sellerId) return json({ok:false,error:"Esta opción es solo para una sesión de vendedora."},403);
+   const n=Number(body.ticket_number);
+   if(!Number.isInteger(n)||n<1||n>5000) return json({ok:false,error:"Número de boleta inválido."},400);
+   const assigned=await db(`raspadita_seller_assignments?ticket_number=eq.${n}&seller_id=eq.${sellerId}&select=ticket_number&limit=1`);
+   if(!assigned.length) return json({ok:false,error:"Esa boleta no está asignada a tu cuenta."},403);
+   const found=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id,premio,resultado,estado,pagado,pagado_en&limit=1`);
+   if(!found.length) return json({ok:false,error:"Esta boleta todavía no tiene un resultado registrado en la ruleta."},404);
+   const w=found[0],amount=Number(w.premio||0);
+   if(amount<=0) return json({ok:false,error:"El resultado de la ruleta no tiene premio en efectivo."},409);
+   if(String(w.estado||"").toUpperCase()==="DISPONIBLE") return json({ok:false,error:"Este resultado todavía no fue utilizado."},409);
+   if(w.pagado===true) return json({ok:true,already_paid:true,paid_at:w.pagado_en||null,amount});
+   const paidAt=new Date().toISOString();
+   const updated=await rows(`ruleta_resultados?id=eq.${Number(w.id)}&pagado=eq.false`,{method:"PATCH",body:JSON.stringify({pagado:true,pagado_en:paidAt}),headers:{Prefer:"return=representation"}});
+   if(!updated.length) {
+    const check=await db(`ruleta_resultados?id=eq.${Number(w.id)}&select=pagado,pagado_en&limit=1`);
+    if(check.length&&check[0].pagado===true) return json({ok:true,already_paid:true,paid_at:check[0].pagado_en||null,amount});
+    return json({ok:false,error:"No se pudo confirmar el pago de la ruleta. Actualizá e intentá otra vez."},409);
+   }
+   await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"wheel_prize_paid",ticket_number:n,event_detail:{seller_id:sellerId,wheel_id:w.id,amount,paid_at:paidAt,source:"seller"}})});
+   return json({ok:true,already_paid:false,paid_at:paidAt,amount});
+  }
+  if(action==="wheel_inventory") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede ver el inventario de la ruleta."},403);
+   const items=await db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,jugado_en,creado_en,pagado,pagado_en&order=id.asc");
+   const summary=new Map<string,any>();
+   for(const row of items) {
+    const label=Number(row.premio||0)>0 ? "Gs. "+Number(row.premio).toLocaleString("es-PY") : String(row.resultado||"SIN RESULTADO");
+    const key=String(row.resultado||"SIN RESULTADO")+"|"+Number(row.premio||0);
+    const entry=summary.get(key)||{label,resultado:String(row.resultado||"SIN RESULTADO"),premio:Number(row.premio||0),total:0,utilizados:0,disponibles:0};
+    entry.total++;
+    if(String(row.estado||"").toUpperCase()!=="DISPONIBLE" || (row.boleta_id!==null && row.boleta_id!==undefined)) entry.utilizados++; else entry.disponibles++;
+    summary.set(key,entry);
+   }
+   const used=items.filter((r:any)=>String(r.estado||"").toUpperCase()!=="DISPONIBLE" || (r.boleta_id!==null && r.boleta_id!==undefined));
+   const paid=items.filter((r:any)=>r.pagado===true);
+   const [assignments,sellers]=await Promise.all([db("raspadita_seller_assignments?select=ticket_number,seller_id"),db("raspadita_sellers?select=id,name")]);
+   const sellerNames=new Map(sellers.map((s:any)=>[Number(s.id),s.name]));
+   const sellerByTicket=new Map(assignments.map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))||"—"]));
+   const details=items.map((r:any)=>({...r,seller_name:r.boleta_id!==null&&r.boleta_id!==undefined?(sellerByTicket.get(Number(r.boleta_id))||"—"):"—"}));
+   return json({ok:true,total:items.length,utilizados:used.length,disponibles:items.length-used.length,paid_count:paid.length,paid_amount:paid.reduce((s:number,r:any)=>s+Number(r.premio||0),0),premio_maximo:Math.max(0,...items.map((r:any)=>Number(r.premio||0))),resumen:Array.from(summary.values()).sort((a:any,b:any)=>a.premio-b.premio||a.resultado.localeCompare(b.resultado)),items:details});
+  }
   if(action==="summary") {
-   const [tickets, sellers, assignments, remits, events, ticketLinks] = await Promise.all([
-    db("raspadita_tickets?select=ticket_number,scratched,prize_label,prize_kind,prize_amount,claimed"),
+   const [boletas, sellers, assignments, remits, events, ticketLinks, retiredTickets] = await Promise.all([
+    db("boletas?select=id,jugada,tipo_premio,premio,pagado,resultado,jugada_en&order=id.asc"),
     db("raspadita_sellers?select=id,name,phone,active,created_at&order=id.asc"),
     db("raspadita_seller_assignments?select=id,ticket_number,seller_id,status,assigned_at,sold_at,sold_amount,note&order=ticket_number.asc"),
     db("raspadita_seller_remittances?select=id,seller_id,amount,note,received_at&order=received_at.desc"),
     db("raspadita_admin_events?select=id,event_type,ticket_number,event_detail,created_at&order=created_at.desc&limit=100"),
-    db("raspadita_ticket_links?select=ticket_number,token&order=ticket_number.asc")
+    db("raspadita_ticket_links?select=ticket_number,token&order=ticket_number.asc"),
+    db("raspadita_retired_tickets?select=ticket_number,retired_at&order=ticket_number.asc")
    ]);
-   return json({ok:true,tickets,sellers,assignments,remittances:remits,events,ticket_links:ticketLinks});
+   const tickets = boletas.map((b:any) => {
+    const amount = Number(b.premio || b.resultado?.prize_amount || 0);
+    const rawKind = String(b.tipo_premio || b.resultado?.prize_kind || "").toLowerCase().replace(/[_-]+/g," ").trim();
+    const isFree = /gratis|gratuita|jugada gratis|boleta gratis|free/.test(rawKind) || b.resultado?.free_play === true;
+    const isWheel = rawKind.includes("ruleta") || b.resultado?.roulette_activated === true || b.resultado?.ruleta_activada === true;
+    const isNone = amount === 0 && (!rawKind || rawKind.includes("sin premio") || rawKind === "none" || rawKind === "no premio");
+    const label = amount > 0 ? "Gs. " + amount.toLocaleString("es-PY") : (isFree ? "BOLETA GRATIS" : (isWheel ? "PREMIO DE RULETA" : (isNone ? "SIN PREMIO" : String(b.tipo_premio || "SIN PREMIO").replace(/_/g," "))));
+    return {ticket_number:Number(b.id), scratched:b.jugada===true, prize_label:label, prize_kind:isNone?"none":(isFree?"free":(isWheel?"wheel":(amount>0?"cash":"none"))), prize_amount:amount, claimed:b.pagado===true, result:b.resultado||null, scratched_at:b.jugada_en||null};
+   });
+   return json({ok:true,tickets,sellers,assignments,remittances:remits,events,ticket_links:ticketLinks,retired_tickets:retiredTickets,source:"boletas"});
+  }
+  if(action==="play_tracking") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede ver el seguimiento global."},403);
+   const [boletas,rouletteRows,paidAssignments,paidSellers]=await Promise.all([
+    db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
+    db("ruleta_resultados?select=boleta_id&boleta_id=not.is.null"),
+    db("raspadita_seller_assignments?select=ticket_number,seller_id"),
+    db("raspadita_sellers?select=id,name")
+   ]);
+   const sellerNames=new Map(paidSellers.map((s:any)=>[Number(s.id),s.name]));
+   const sellerByTicket=new Map(paidAssignments.map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))||"—"]));
+   const tickets=boletas.map((b:any)=>{
+    const label=String(b.tipo_premio||b.resultado?.prize_label||b.resultado?.prize_name||"");
+    const normalized=label.toLowerCase().replace(/[_-]+/g," ").trim();
+    const isWheel=normalized.includes("ruleta") || b.resultado?.roulette_activated===true || b.resultado?.ruleta_activada===true;
+    const isNone=normalized==="sin premio" || normalized==="none" || normalized==="no premio" || normalized.includes("sin premio");
+    const amount=Number(b.premio||b.resultado?.prize_amount||0);
+    return {ticket_number:b.id,scratched:b.jugada===true,prize_label:label || (b.jugada===true && amount===0 ? "Sin premio" : ""),prize_kind:isWheel?"wheel":(isNone?"none":(amount>0?"cash":normalized)),prize_amount:amount,claimed:b.pagado===true,paid_at:b.pagado_en||null,seller_name:sellerByTicket.get(Number(b.id))||"—",result:b.resultado||null,scratched_at:b.jugada_en||null};
+   });
+   const wheelCount=new Set(rouletteRows.map((r:any)=>r.boleta_id).filter((id:any)=>id!==null&&id!==undefined)).size;
+   return json({ok:true,tickets,wheel_count:wheelCount,source:"boletas",played_count:tickets.filter((t:any)=>t.scratched).length});
+  }
+  if(action==="restore_tickets") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede restaurar boletas."},403);
+   const raw=Array.isArray(body.ticket_numbers)?body.ticket_numbers:[body.ticket_number];
+   const nums=[...new Set(raw.map((n:any)=>Number(n)))] as number[];
+   if(!nums.length||nums.length>50||nums.some((n:number)=>!Number.isInteger(n)||n<1||n>5000)) return json({ok:false,error:"Escribí de 1 a 50 números de boleta válidos (entre 1 y 5000)."},400);
+   const restored:number[]=[], skipped:any[]=[];
+   for(const n of nums) {
+    const found=await db(`boletas?id=eq.${n}&select=id,jugada,pagado,tipo_premio,premio,resultado,jugada_en&limit=1`);
+    if(!found.length) { skipped.push({ticket_number:n,reason:"No existe."}); continue; }
+    const b=found[0];
+    if(b.pagado===true) { skipped.push({ticket_number:n,reason:"Su premio ya figura como pagado."}); continue; }
+    if(b.jugada!==true) { skipped.push({ticket_number:n,reason:"Ya estaba sin jugar."}); continue; }
+    const wheel=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id&limit=1`);
+    if(wheel.length) { skipped.push({ticket_number:n,reason:"Activó la ruleta; no se puede restaurar desde el panel."}); continue; }
+    const upd=await rows(`boletas?id=eq.${n}&jugada=eq.true&pagado=eq.false`,{method:"PATCH",body:JSON.stringify({jugada:false,disponible:true,resultado:null,jugada_en:null})});
+    if(!upd.length) { skipped.push({ticket_number:n,reason:"No se pudo restaurar. Actualizá e intentá otra vez."}); continue; }
+    await db(`jugadas?boleta_id=eq.${n}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+    await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"ticket_restored",ticket_number:n,event_detail:{source:"admin",previous:{jugada_en:b.jugada_en||null,resultado:b.resultado||null,tipo_premio:b.tipo_premio||null,premio:b.premio||0}}})});
+    restored.push(n);
+   }
+   return json({ok:true,restored,skipped});
   }
   if(action==="create_seller") {
    const name=String(body.name||"").trim(), pin=String(body.pin||"").trim();
@@ -128,21 +246,12 @@ Deno.serve(async req => {
    return json({ok:true,seller:{id:seller.id,name:seller.name,phone:seller.phone,active:seller.active}});
   }
   if(action==="delete_seller") {
-   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede eliminar vendedoras."},403);
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede eliminar vendedoras definitivamente."},403);
    const sid=Number(body.seller_id);
    if(!Number.isInteger(sid)||sid<1) return json({ok:false,error:"Vendedora inválida."},400);
-   const seller=await db(`raspadita_sellers?id=eq.${sid}&select=id,name`);
-   if(!seller.length) return json({ok:false,error:"La vendedora ya no existe."},404);
-   const [assignments,remittances]=await Promise.all([
-    db(`raspadita_seller_assignments?seller_id=eq.${sid}&select=id,status,ticket_number`),
-    db(`raspadita_seller_remittances?seller_id=eq.${sid}&select=id`)
-   ]);
-   if(assignments.some((x:any)=>x.status==="sold")) return json({ok:false,error:"No se puede eliminar: esta vendedora tiene boletas vendidas. Desactivala para conservar el historial."},409);
-   if(remittances.length) return json({ok:false,error:"No se puede eliminar: hay rendiciones registradas. Desactivala para conservar el historial."},409);
-   if(assignments.length) await db(`raspadita_seller_assignments?seller_id=eq.${sid}`,{method:"DELETE",headers:{"Prefer":"return=minimal"}});
-   await db(`raspadita_sellers?id=eq.${sid}`,{method:"DELETE",headers:{"Prefer":"return=minimal"}});
-   await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"seller_deleted",event_detail:{seller_id:sid,seller_name:seller[0].name,recovered_un_sold_assignments:assignments.length}})});
-   return json({ok:true,recovered:assignments.length});
+   const result=await db("rpc/admin_delete_raspadita_seller",{method:"POST",body:JSON.stringify({p_seller_id:sid})});
+   if(!result?.ok) return json({ok:false,error:result?.error||"No se pudo eliminar la vendedora."},404);
+   return json(result);
   }
   if(action==="set_seller_active") {
    await db(`raspadita_sellers?id=eq.${Number(body.seller_id)}`,{method:"PATCH",body:JSON.stringify({active:!!body.active}),headers:{Prefer:"return=minimal"}});
@@ -153,11 +262,11 @@ Deno.serve(async req => {
    if(!Number.isInteger(sid)||sid<1||!nums.length||nums.length>5000||nums.some((n:number)=>!Number.isInteger(n)||n<1||n>5000)||new Set(nums).size!==nums.length) return json({ok:false,error:"Elegí una vendedora y números de boleta válidos, sin repetir."},400);
    const seller=await db(`raspadita_sellers?id=eq.${sid}&active=eq.true&select=id`);
    if(!seller.length) return json({ok:false,error:"La vendedora no está activa."},400);
-   const [tickets,used]=await Promise.all([db("raspadita_tickets?select=ticket_number"),db("raspadita_seller_assignments?select=ticket_number")]);
-   const valid=new Set(tickets.map((x:any)=>Number(x.ticket_number))), usedSet=new Set(used.map((x:any)=>Number(x.ticket_number)));
+   const [tickets,used,retired]=await Promise.all([db("raspadita_tickets?select=ticket_number"),db("raspadita_seller_assignments?select=ticket_number"),db("raspadita_retired_tickets?select=ticket_number")]);
+   const valid=new Set(tickets.map((x:any)=>Number(x.ticket_number))), usedSet=new Set([...used,...retired].map((x:any)=>Number(x.ticket_number)));
    const missing=nums.filter((n:number)=>!valid.has(n)), already=nums.filter((n:number)=>usedSet.has(n));
    if(missing.length) return json({ok:false,error:"No existen estas boletas: "+missing.join(", ")},400);
-   if(already.length) return json({ok:false,error:"Estas boletas ya están asignadas y no se duplicaron: "+already.join(", ")},409);
+   if(already.length) return json({ok:false,error:"Estas boletas ya están asignadas o retiradas y no se duplicaron: "+already.join(", ")},409);
    await db("raspadita_seller_assignments",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(nums.map((n:number)=>({ticket_number:n,seller_id:sid})))});
    await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"assign_specific_tickets",event_detail:{seller_id:sid,count:nums.length,ticket_numbers:nums}})});
    return json({ok:true,count:nums.length});
@@ -166,8 +275,8 @@ Deno.serve(async req => {
    const sid=Number(body.seller_id), count=Math.floor(Number(body.count));
    if(!sid||!Number.isInteger(count)||count<1||count>5000) return json({ok:false,error:"Elegí vendedora y cantidad de 1 a 5000"},400);
    const seller=await db(`raspadita_sellers?id=eq.${sid}&active=eq.true&select=id`); if(!seller.length) return json({ok:false,error:"La vendedora no está activa"},400);
-   const [all,used]=await Promise.all([db("raspadita_tickets?select=ticket_number&order=ticket_number.asc"),db("raspadita_seller_assignments?select=ticket_number")]);
-   const usedSet=new Set(used.map((x:any)=>x.ticket_number));
+   const [all,used,retired]=await Promise.all([db("raspadita_tickets?select=ticket_number&order=ticket_number.asc"),db("raspadita_seller_assignments?select=ticket_number"),db("raspadita_retired_tickets?select=ticket_number")]);
+   const usedSet=new Set([...used,...retired].map((x:any)=>Number(x.ticket_number)));
    const nums=all.map((x:any)=>x.ticket_number).filter((n:number)=>!usedSet.has(n)).slice(0,count);
    if(nums.length<count) return json({ok:false,error:`Solo quedan ${nums.length} boletas sin asignar`},409);
    await db("raspadita_seller_assignments",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(nums.map((n:number)=>({ticket_number:n,seller_id:sid})))});
