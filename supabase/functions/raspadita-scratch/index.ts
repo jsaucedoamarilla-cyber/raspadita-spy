@@ -6,157 +6,181 @@ const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Content-Type": "application/json; charset=utf-8",
 };
-
 const reply = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: cors });
 
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value.toUpperCase()));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-}
+type TicketRow = {
+  id: number; codigo?: string; tipo_premio: string | null; premio: number | null;
+  jugada: boolean; disponible: boolean; resultado: Record<string, any> | null;
+  pagado?: boolean; pagado_en?: string | null; jugada_en?: string | null;
+};
+
+const prizeIdFor = (b: TicketRow): number => {
+  const saved = Number(b.resultado?.prize_id || 0);
+  if (saved >= 1 && saved <= 12) return saved;
+  const kind = String(b.tipo_premio || "").toUpperCase();
+  if (kind.includes("RULETA")) return 12;
+  if (kind.includes("GRATIS")) return 1;
+  if (kind.includes("SIN_PREMIO") || kind.includes("SIN PREMIO")) return 11;
+  const amount = Number(b.premio || b.resultado?.prize_amount || 0);
+  const ids: Record<number, number> = {
+    10000: 2, 20000: 3, 50000: 4, 100000: 5, 200000: 6,
+    300000: 7, 500000: 8, 1000000: 9, 2000000: 10,
+  };
+  return ids[amount] || 11;
+};
+
+const normalizeWheel = (w: any) => {
+  if (!w) return null;
+  const amount = Number(w.amount ?? w.value ?? w.premio ?? 0);
+  const result = String(w.resultado || w.result || w.label || (amount > 0 ? "" : "NADA")).trim().toUpperCase();
+  const label = amount > 0 ? "Gs. " + amount.toLocaleString("es-PY") : result;
+  return {
+    id: Number(w.id || 0) || null,
+    resultado: result,
+    amount,
+    label,
+    type: result.includes("OTRA") || String(w.type || "").toLowerCase() === "again"
+      ? "again" : amount > 0 ? "prize" : "none",
+  };
+};
+
+const ticketPayload = (b: TicketRow, wheel: any = null) => {
+  const amount = Number(b.premio || b.resultado?.prize_amount || 0);
+  const savedWheel = b.resultado?.wheel_result ||
+    (Array.isArray(b.resultado?.wheel_results) ? b.resultado.wheel_results.at(-1) : null);
+  return {
+    ok: true,
+    scratched: b.jugada === true,
+    ticket_number: Number(b.id),
+    prize_id: prizeIdFor(b),
+    prize_label: String(b.resultado?.prize_label || b.tipo_premio || ""),
+    prize_kind: String(b.resultado?.prize_kind || b.tipo_premio || ""),
+    prize_amount: amount,
+    prize_claim_code: String(b.resultado?.prize_claim_code || ""),
+    wheel_result: normalizeWheel(savedWheel || wheel),
+  };
+};
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  if (req.method !== "POST") return reply({ error: "method_not_allowed" }, 405);
+  if (req.method !== "POST") return reply({ ok: false, error: "method_not_allowed" }, 405);
 
   let payload: { action?: string; token?: string };
-  try { payload = await req.json(); } catch { return reply({ error: "invalid_json" }, 400); }
+  try { payload = await req.json(); } catch { return reply({ ok: false, error: "invalid_json" }, 400); }
 
   const token = typeof payload.token === "string" ? payload.token.trim().toUpperCase() : "";
   if (!["scratch", "status", "spin"].includes(payload.action || "") ||
-      token.length < 24 || token.length > 160 || !/^[A-F0-9]+$/.test(token)) {
-    return reply({ error: "invalid_request" }, 400);
+      token.length < 12 || token.length > 160 || !/^[A-F0-9]+$/.test(token)) {
+    return reply({ ok: false, error: "invalid_request" }, 400);
   }
 
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) return reply({ error: "server_not_configured" }, 503);
-
+  if (!url || !key) return reply({ ok: false, error: "server_not_configured" }, 503);
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-  const tokenHash = await sha256(token);
 
-  const makeWheelResult = (row: {id:number;resultado:string|null;premio:number|null}) => {
-    const amount = Number(row.premio || 0);
-    const result = String(row.resultado || (amount > 0 ? "" : "NADA")).trim().toUpperCase();
-    return {
-      id: row.id,
-      resultado: result,
-      amount,
-      label: amount > 0 ? "Gs. " + amount.toLocaleString("es-PY") : result,
-      type: amount > 0 ? "prize" : result.includes("OTRA") ? "again" : "none"
-    };
-  };
-
-  if (payload.action === "spin") {
-    const { data: ticket, error: ticketError } = await db.from("raspadita_tickets")
-      .select("ticket_number, scratched, prize_id")
-      .eq("token_hash", tokenHash).maybeSingle();
-    if (ticketError) {
-      console.error("wheel ticket lookup failed", ticketError.message);
-      return reply({ error: "temporarily_unavailable" }, 503);
+  async function findTicket(): Promise<TicketRow | null> {
+    const { data: link, error: linkError } = await db.from("raspadita_ticket_links")
+      .select("ticket_number").eq("token", token).maybeSingle();
+    if (linkError) throw linkError;
+    let ticketNumber = link?.ticket_number;
+    if (!ticketNumber) {
+      const { data: legacy, error: legacyError } = await db.from("boletas")
+        .select("id").eq("codigo", token).maybeSingle();
+      if (legacyError) throw legacyError;
+      ticketNumber = legacy?.id;
     }
-    if (!ticket) return reply({ error: "ticket_not_found" }, 404);
-    if (!ticket.scratched) return reply({ error: "Primero tenés que raspar la boleta." }, 409);
-    if (Number(ticket.prize_id) !== 12) return reply({ error: "Esta boleta no tiene una jugada de ruleta." }, 403);
+    if (!ticketNumber) return null;
+    const { data: ticket, error } = await db.from("boletas")
+      .select("id,codigo,tipo_premio,premio,jugada,disponible,resultado,pagado,pagado_en,jugada_en")
+      .eq("id", ticketNumber).maybeSingle();
+    if (error) throw error;
+    return ticket as TicketRow | null;
+  }
 
-    const { data: previous, error: previousError } = await db.from("ruleta_resultados")
-      .select("id, resultado, premio")
-      .eq("boleta_id", ticket.ticket_number)
-      .order("id", { ascending: false }).limit(1).maybeSingle();
-    if (previousError) {
-      console.error("wheel previous result lookup failed", previousError.message);
-      return reply({ error: "temporarily_unavailable" }, 503);
-    }
-    if (previous) {
-      const saved = makeWheelResult(previous);
-      if (saved.type !== "again") return reply({ ok: true, wheel_result: saved, already_played: true });
+  async function latestWheel(ticketNumber: number) {
+    const { data, error } = await db.from("ruleta_resultados")
+      .select("id,resultado,premio")
+      .eq("boleta_id", ticketNumber).order("id", { ascending: false }).limit(1).maybeSingle();
+    if (error) throw error;
+    return data ? normalizeWheel(data) : null;
+  }
+
+  try {
+    if (payload.action === "status") {
+      const ticket = await findTicket();
+      if (!ticket) return reply({ ok: false, error: "ticket_not_found" }, 404);
+      const wheel = prizeIdFor(ticket) === 12 ? await latestWheel(ticket.id) : null;
+      return reply(ticketPayload(ticket, wheel));
     }
 
-    // Cada fila disponible representa una posibilidad real. Así se respeta exactamente
-    // la distribución cargada por el administrador y no se inventan premios.
+    if (payload.action === "scratch") {
+      let ticket = await findTicket();
+      if (!ticket) return reply({ ok: false, error: "ticket_not_found" }, 404);
+      if (!ticket.jugada) {
+        const { data: updated, error } = await db.from("boletas")
+          .update({ jugada: true, disponible: false, jugada_en: new Date().toISOString() })
+          .eq("id", ticket.id).eq("jugada", false)
+          .select("id,codigo,tipo_premio,premio,jugada,disponible,resultado,pagado,pagado_en,jugada_en")
+          .maybeSingle();
+        if (error) throw error;
+        if (updated) ticket = updated as TicketRow;
+        else {
+          ticket = await findTicket();
+          if (!ticket || !ticket.jugada) return reply({ ok: false, error: "temporarily_unavailable" }, 409);
+        }
+      }
+      const wheel = prizeIdFor(ticket) === 12 ? await latestWheel(ticket.id) : null;
+      return reply(ticketPayload(ticket, wheel));
+    }
+
+    const ticket = await findTicket();
+    if (!ticket) return reply({ ok: false, error: "ticket_not_found" }, 404);
+    if (!ticket.jugada) return reply({ ok: false, error: "Primero tenés que raspar la boleta." }, 409);
+    if (prizeIdFor(ticket) !== 12) return reply({ ok: false, error: "Esta boleta no tiene una jugada de ruleta." }, 403);
+
+    const stored = ticket.resultado?.wheel_result ||
+      (Array.isArray(ticket.resultado?.wheel_results) ? ticket.resultado.wheel_results.at(-1) : null);
+    const storedWheel = normalizeWheel(stored);
+    if (storedWheel && storedWheel.type !== "again") {
+      return reply({ ok: true, wheel_result: storedWheel, already_played: true });
+    }
+
+    const previous = await latestWheel(ticket.id);
+    if (previous && previous.type !== "again") {
+      return reply({ ok: true, wheel_result: previous, already_played: true });
+    }
+
     for (let attempt = 0; attempt < 8; attempt++) {
       const { data: available, error: inventoryError } = await db.from("ruleta_resultados")
-        .select("id, resultado, premio")
-        .eq("estado", "DISPONIBLE").is("boleta_id", null);
-      if (inventoryError) {
-        console.error("wheel inventory lookup failed", inventoryError.message);
-        return reply({ error: "temporarily_unavailable" }, 503);
-      }
-      if (!available || available.length === 0) return reply({ error: "No quedan resultados disponibles en la ruleta." }, 409);
+        .select("id,resultado,premio").eq("estado", "DISPONIBLE").is("boleta_id", null);
+      if (inventoryError) throw inventoryError;
+      if (!available?.length) return reply({ ok: false, error: "No quedan resultados disponibles en la ruleta." }, 409);
+
       const random = new Uint32Array(1);
       crypto.getRandomValues(random);
       const chosen = available[random[0] % available.length];
       const playedAt = new Date().toISOString();
       const { data: used, error: updateError } = await db.from("ruleta_resultados")
-        .update({ estado: "JUGADO", boleta_id: ticket.ticket_number, jugado_en: playedAt })
+        .update({ estado: "JUGADO", boleta_id: ticket.id, jugado_en: playedAt })
         .eq("id", chosen.id).eq("estado", "DISPONIBLE").is("boleta_id", null)
-        .select("id, resultado, premio").maybeSingle();
-      if (updateError) {
-        console.error("wheel inventory update failed", updateError.message);
-        return reply({ error: "temporarily_unavailable" }, 503);
+        .select("id,resultado,premio").maybeSingle();
+      if (updateError) throw updateError;
+      if (used) {
+        const wheelResult = normalizeWheel(used);
+        const oldResult = ticket.resultado && typeof ticket.resultado === "object" ? ticket.resultado : {};
+        const wheelResults = Array.isArray(oldResult.wheel_results) ? oldResult.wheel_results : [];
+        const { error: saveError } = await db.from("boletas").update({
+          resultado: { ...oldResult, prize_id: 12, prize_amount: 0, wheel_result: wheelResult, wheel_results: [...wheelResults, wheelResult] }
+        }).eq("id", ticket.id).eq("jugada", true);
+        if (saveError) throw saveError;
+        return reply({ ok: true, wheel_result: wheelResult, already_played: false });
       }
-      if (used) return reply({ ok: true, wheel_result: makeWheelResult(used), already_played: false });
     }
-    return reply({ error: "No se pudo reservar un premio. Volvé a intentar." }, 409);
+    return reply({ ok: false, error: "No se pudo reservar un resultado. Volvé a intentar." }, 409);
+  } catch (error) {
+    console.error("raspadita-scratch error", error);
+    return reply({ ok: false, error: "temporarily_unavailable" }, 503);
   }
-
-  if (payload.action === "status") {
-    const { data, error } = await db.from("raspadita_tickets")
-      .select("ticket_number, scratched, prize_id, prize_label, prize_kind, prize_amount, prize_claim_code")
-      .eq("token_hash", tokenHash).maybeSingle();
-    if (error) {
-      console.error("ticket status failed", error.message);
-      return reply({ error: "temporarily_unavailable" }, 503);
-    }
-    if (!data) return reply({ error: "ticket_not_found" }, 404);
-    if (!data.scratched) return reply({ ok: true, scratched: false, ticket_number: data.ticket_number });
-    let wheel_result = null;
-    if (Number(data.prize_id) === 12) {
-      const { data: wheel, error: wheelError } = await db.from("ruleta_resultados")
-        .select("id, resultado, premio")
-        .eq("boleta_id", data.ticket_number)
-        .order("id", { ascending: false }).limit(1).maybeSingle();
-      if (wheelError) {
-        console.error("wheel status lookup failed", wheelError.message);
-        return reply({ error: "temporarily_unavailable" }, 503);
-      }
-      if (wheel) wheel_result = makeWheelResult(wheel);
-    }
-    return reply({
-      ok: true, scratched: true, ticket_number: data.ticket_number,
-      prize_id: data.prize_id, prize_label: data.prize_label, prize_kind: data.prize_kind,
-      prize_amount: data.prize_amount, prize_claim_code: data.prize_claim_code, wheel_result
-    });
-  }
-
-  // Atomic reveal: only the first request can scratch an unscratch ticket.
-  const { data, error } = await db.from("raspadita_tickets")
-    .update({ scratched: true, scratched_at: new Date().toISOString() })
-    .eq("token_hash", tokenHash).eq("scratched", false)
-    .select("ticket_number, prize_id, prize_label, prize_kind, prize_amount, prize_claim_code")
-    .maybeSingle();
-
-  if (error) {
-    console.error("ticket scratch failed", error.message);
-    return reply({ error: "temporarily_unavailable" }, 503);
-  }
-  if (!data) {
-    const { data: existing, error: lookupError } = await db.from("raspadita_tickets")
-      .select("ticket_number, scratched, prize_id, prize_label, prize_kind, prize_amount, prize_claim_code")
-      .eq("token_hash", tokenHash).maybeSingle();
-    if (lookupError) return reply({ error: "temporarily_unavailable" }, 503);
-    if (!existing) return reply({ error: "ticket_not_found" }, 404);
-    if (!existing.scratched) return reply({ error: "temporarily_unavailable" }, 503);
-    return reply({
-      ok: true, scratched: true, ticket_number: existing.ticket_number,
-      prize_id: existing.prize_id, prize_label: existing.prize_label, prize_kind: existing.prize_kind,
-      prize_amount: existing.prize_amount, prize_claim_code: existing.prize_claim_code
-    });
-  }
-
-  return reply({
-    ok: true, scratched: true, ticket_number: data.ticket_number,
-    prize_id: data.prize_id, prize_label: data.prize_label, prize_kind: data.prize_kind,
-    prize_amount: data.prize_amount, prize_claim_code: data.prize_claim_code
-  });
 });
