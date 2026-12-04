@@ -70,7 +70,7 @@ Deno.serve(async req => {
     db(`raspadita_seller_remittances?seller_id=eq.${sellerId}&select=amount,note,received_at&order=received_at.desc`),
     db("raspadita_ticket_links?select=ticket_number,issued_at&order=ticket_number.asc"),
     db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
-    db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,pagado,pagado_en&boleta_id=not.is.null")
+    db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,pagado,pagado_en&boleta_id=not.is.null&order=id.asc")
    ]);
    if(!seller.length||!seller[0].active) return json({ok:false,error:"La cuenta de vendedora está inactiva."},403);
    const assignedNums=new Set(assignments.map((a:any)=>a.ticket_number));
@@ -135,7 +135,7 @@ Deno.serve(async req => {
    if(!Number.isInteger(n)||n<1||n>5000) return json({ok:false,error:"Número de boleta inválido."},400);
    const assigned=await db(`raspadita_seller_assignments?ticket_number=eq.${n}&seller_id=eq.${sellerId}&select=ticket_number&limit=1`);
    if(!assigned.length) return json({ok:false,error:"Esa boleta no está asignada a tu cuenta."},403);
-   const found=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id,premio,resultado,estado,pagado,pagado_en&limit=1`);
+   const found=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id,premio,resultado,estado,pagado,pagado_en&order=id.desc&limit=1`);
    if(!found.length) return json({ok:false,error:"Esta boleta todavía no tiene un resultado registrado en la ruleta."},404);
    const w=found[0],amount=Number(w.premio||0);
    if(amount<=0) return json({ok:false,error:"El resultado de la ruleta no tiene premio en efectivo."},409);
