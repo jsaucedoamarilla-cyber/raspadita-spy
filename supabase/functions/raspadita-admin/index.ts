@@ -220,17 +220,24 @@ Deno.serve(async req => {
    if(!nums.length||nums.length>50||nums.some((n:number)=>!Number.isInteger(n)||n<1||n>5000)) return json({ok:false,error:"Escribí de 1 a 50 números de boleta válidos (entre 1 y 5000)."},400);
    const restored:number[]=[], skipped:any[]=[];
    for(const n of nums) {
-    const found=await db(`boletas?id=eq.${n}&select=id,jugada,pagado,tipo_premio,premio,resultado,jugada_en&limit=1`);
+    const found=await db(`boletas?id=eq.${n}&select=id,jugada,pagado,pagado_en,tipo_premio,premio,resultado,jugada_en&limit=1`);
     if(!found.length) { skipped.push({ticket_number:n,reason:"No existe."}); continue; }
     const b=found[0];
-    if(b.pagado===true) { skipped.push({ticket_number:n,reason:"Su premio ya figura como pagado."}); continue; }
-    if(b.jugada!==true) { skipped.push({ticket_number:n,reason:"Ya estaba sin jugar."}); continue; }
-    const wheel=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id&limit=1`);
-    if(wheel.length) { skipped.push({ticket_number:n,reason:"Activó la ruleta; no se puede restaurar desde el panel."}); continue; }
-    const upd=await rows(`boletas?id=eq.${n}&jugada=eq.true&pagado=eq.false`,{method:"PATCH",body:JSON.stringify({jugada:false,disponible:true,resultado:null,jugada_en:null})});
-    if(!upd.length) { skipped.push({ticket_number:n,reason:"No se pudo restaurar. Actualizá e intentá otra vez."}); continue; }
+    if(b.jugada!==true && b.pagado!==true) { skipped.push({ticket_number:n,reason:"Ya estaba reiniciada."}); continue; }
+    const wheel=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id,resultado,premio,estado,pagado,pagado_en,jugado_en&limit=10`);
+    const wheelBefore=wheel.map((w:any)=>({id:w.id,resultado:w.resultado,premio:w.premio,estado:w.estado,pagado:w.pagado,pagado_en:w.pagado_en,jugado_en:w.jugado_en}));
+    // Devolver al inventario los resultados de ruleta vinculados a esta boleta.
+    if(wheel.length) {
+     await db(`ruleta_resultados?boleta_id=eq.${n}`,{method:"PATCH",body:JSON.stringify({estado:"DISPONIBLE",boleta_id:null,jugado_en:null,pagado:false,pagado_en:null}),headers:{Prefer:"return=minimal"}});
+     const checkWheel=await db(`ruleta_resultados?id=in.(${wheel.map((w:any)=>Number(w.id)).join(",")})&select=id,estado,boleta_id,pagado`);
+     if(checkWheel.length!==wheel.length || checkWheel.some((w:any)=>String(w.estado||"").toUpperCase()!=="DISPONIBLE" || w.boleta_id!==null || w.pagado===true)) {
+      skipped.push({ticket_number:n,reason:"No se pudo liberar correctamente el resultado de la ruleta. No se reinició la boleta."}); continue;
+     }
+    }
+    const upd=await rows(`boletas?id=eq.${n}`,{method:"PATCH",body:JSON.stringify({jugada:false,disponible:true,resultado:null,jugada_en:null,pagado:false,pagado_en:null})});
+    if(!upd.length) { skipped.push({ticket_number:n,reason:"No se pudo reiniciar la boleta. Actualizá e intentá otra vez."}); continue; }
     await db(`jugadas?boleta_id=eq.${n}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
-    await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"ticket_restored",ticket_number:n,event_detail:{source:"admin",previous:{jugada_en:b.jugada_en||null,resultado:b.resultado||null,tipo_premio:b.tipo_premio||null,premio:b.premio||0}}})});
+    await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"ticket_restored",ticket_number:n,event_detail:{source:"admin_test_reset",previous:{jugada:b.jugada===true,pagado:b.pagado===true,pagado_en:b.pagado_en||null,jugada_en:b.jugada_en||null,resultado:b.resultado||null,tipo_premio:b.tipo_premio||null,premio:b.premio||0,roulette:wheelBefore},note:"Se reinició el estado de juego y pago; se conservó el premio original y la venta."}})});
     restored.push(n);
    }
    return json({ok:true,restored,skipped});
