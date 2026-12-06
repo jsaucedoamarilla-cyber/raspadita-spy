@@ -1,7 +1,7 @@
 {
-  "name": "Raspadita San Pedro del Ycuamandyyú",
-  "short_name": "Raspadita SPY",
-  "description": "Raspa y Gana - Premios al instante en San Pedro del Ycuamandyyú",
+  "name": "RASPADITA DE SUERTE",
+  "short_name": "De Suerte",
+  "description": "RASPADITA DE SUERTE - Raspa y Gana con premios al instante en San Pedro del Ycuamandyyú",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
