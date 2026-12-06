@@ -50,7 +50,8 @@ public class MainActivity extends AppCompatActivity {
                 return handleExternalUrl(url);
             }
         });
-        // Abrir el selector que permite elegir San Pedro o Millonaria.
+        // Abrir el selector de juegos con la identidad comercial RASPADITA DE SUERTE.
+        // Los textos del selector se generan desde el workflow build-vendedoras-apk.yml.
         webView.loadUrl("file:///android_asset/www/selector.html");
     }
 
