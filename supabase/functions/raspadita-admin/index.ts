@@ -200,7 +200,7 @@ Deno.serve(async req => {
    if(role!=="admin") return json({ok:false,error:"Solo el administrador puede ver el seguimiento global."},403);
    const [boletas,rouletteRows,paidAssignments,paidSellers]=await Promise.all([
     db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
-    db("ruleta_resultados?select=boleta_id&boleta_id=not.is.null"),
+    db("ruleta_resultados?select=boleta_id,estado&boleta_id=not.is.null"),
     db("raspadita_seller_assignments?select=ticket_number,seller_id"),
     db("raspadita_sellers?select=id,name")
    ]);
@@ -214,7 +214,7 @@ Deno.serve(async req => {
     const amount=Number(b.premio||b.resultado?.prize_amount||0);
     return {ticket_number:b.id,scratched:b.jugada===true,prize_label:label || (b.jugada===true && amount===0 ? "Sin premio" : ""),prize_kind:isWheel?"wheel":(isNone?"none":(amount>0?"cash":normalized)),prize_amount:amount,claimed:b.pagado===true,paid_at:b.pagado_en||null,seller_name:sellerByTicket.get(Number(b.id))||"—",result:b.resultado||null,scratched_at:b.jugada_en||null};
    });
-   const wheelCount=new Set(rouletteRows.map((r:any)=>r.boleta_id).filter((id:any)=>id!==null&&id!==undefined)).size;
+   const wheelCount=new Set(rouletteRows.filter((r:any)=>String(r.estado||"").toUpperCase()!=="DISPONIBLE").map((r:any)=>r.boleta_id).filter((id:any)=>id!==null&&id!==undefined)).size;
    return json({ok:true,tickets,wheel_count:wheelCount,source:"boletas",played_count:tickets.filter((t:any)=>t.scratched).length});
   }
   if(action==="restore_tickets") {
