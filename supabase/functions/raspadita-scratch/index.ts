@@ -102,7 +102,8 @@ Deno.serve(async (req: Request) => {
   async function latestWheel(ticketNumber: number) {
     const { data, error } = await db.from("ruleta_resultados")
       .select("id,resultado,premio")
-      .eq("boleta_id", ticketNumber).order("id", { ascending: false }).limit(1).maybeSingle();
+      .eq("boleta_id", ticketNumber).eq("estado", "JUGADO")
+      .order("jugado_en", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
     return data ? normalizeWheel(data) : null;
   }
@@ -148,37 +149,61 @@ Deno.serve(async (req: Request) => {
     }
 
     const previous = await latestWheel(ticket.id);
+    if (storedWheel && storedWheel.type !== "again") {
+      return reply({ ok: true, wheel_result: storedWheel, already_played: true });
+    }
     if (previous && previous.type !== "again") {
       return reply({ ok: true, wheel_result: previous, already_played: true });
     }
 
-    for (let attempt = 0; attempt < 8; attempt++) {
+    // La primera jugada usa exclusivamente el resultado reservado para esta boleta.
+    // Solo una "OTRA JUGADA" habilita consumir un resultado extra del pozo general.
+    let chosen: any = null;
+    let reserved = false;
+    if (!previous) {
+      let assignedQuery = db.from("ruleta_resultados")
+        .select("id,resultado,premio")
+        .eq("boleta_id", ticket.id)
+        .eq("estado", "DISPONIBLE");
+      const assignedId = Number(ticket.resultado?.wheel_assigned_result_id || 0);
+      if (assignedId > 0) assignedQuery = assignedQuery.eq("id", assignedId);
+      const { data: assigned, error: assignedError } = await assignedQuery
+        .order("id", { ascending: true }).limit(1).maybeSingle();
+      if (assignedError) throw assignedError;
+      if (!assigned) {
+        return reply({ ok: false, error: "Esta boleta no tiene un premio de ruleta reservado. Contactá al administrador." }, 409);
+      }
+      chosen = assigned;
+      reserved = true;
+    } else {
       const { data: available, error: inventoryError } = await db.from("ruleta_resultados")
-        .select("id,resultado,premio").eq("estado", "DISPONIBLE").is("boleta_id", null);
+        .select("id,resultado,premio")
+        .eq("estado", "DISPONIBLE").is("boleta_id", null);
       if (inventoryError) throw inventoryError;
-      if (!available?.length) return reply({ ok: false, error: "No quedan resultados disponibles en la ruleta." }, 409);
-
+      if (!available?.length) return reply({ ok: false, error: "No quedan resultados extra disponibles en la ruleta." }, 409);
       const random = new Uint32Array(1);
       crypto.getRandomValues(random);
-      const chosen = available[random[0] % available.length];
-      const playedAt = new Date().toISOString();
-      const { data: used, error: updateError } = await db.from("ruleta_resultados")
-        .update({ estado: "JUGADO", boleta_id: ticket.id, jugado_en: playedAt })
-        .eq("id", chosen.id).eq("estado", "DISPONIBLE").is("boleta_id", null)
-        .select("id,resultado,premio").maybeSingle();
-      if (updateError) throw updateError;
-      if (used) {
-        const wheelResult = normalizeWheel(used);
-        const oldResult = ticket.resultado && typeof ticket.resultado === "object" ? ticket.resultado : {};
-        const wheelResults = Array.isArray(oldResult.wheel_results) ? oldResult.wheel_results : [];
-        const { error: saveError } = await db.from("boletas").update({
-          resultado: { ...oldResult, prize_id: 12, prize_amount: 0, wheel_result: wheelResult, wheel_results: [...wheelResults, wheelResult] }
-        }).eq("id", ticket.id).eq("jugada", true);
-        if (saveError) throw saveError;
-        return reply({ ok: true, wheel_result: wheelResult, already_played: false });
-      }
+      chosen = available[random[0] % available.length];
     }
-    return reply({ ok: false, error: "No se pudo reservar un resultado. Volvé a intentar." }, 409);
+
+    const playedAt = new Date().toISOString();
+    let claimQuery = db.from("ruleta_resultados")
+      .update({ estado: "JUGADO", jugado_en: playedAt })
+      .eq("id", chosen.id).eq("estado", "DISPONIBLE");
+    claimQuery = reserved ? claimQuery.eq("boleta_id", ticket.id) : claimQuery.is("boleta_id", null);
+    const { data: used, error: updateError } = await claimQuery
+      .select("id,resultado,premio").maybeSingle();
+    if (updateError) throw updateError;
+    if (!used) return reply({ ok: false, error: "No se pudo reservar el resultado. Volvé a intentar." }, 409);
+
+    const wheelResult = normalizeWheel(used);
+    const oldResult = ticket.resultado && typeof ticket.resultado === "object" ? ticket.resultado : {};
+    const wheelResults = Array.isArray(oldResult.wheel_results) ? oldResult.wheel_results : [];
+    const { error: saveError } = await db.from("boletas").update({
+      resultado: { ...oldResult, prize_id: 12, prize_amount: 0, wheel_result: wheelResult, wheel_results: [...wheelResults, wheelResult] }
+    }).eq("id", ticket.id).eq("jugada", true);
+    if (saveError) throw saveError;
+    return reply({ ok: true, wheel_result: wheelResult, already_played: false });
   } catch (error) {
     console.error("raspadita-scratch error", error);
     return reply({ ok: false, error: "temporarily_unavailable" }, 503);
