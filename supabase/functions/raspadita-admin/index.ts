@@ -230,15 +230,22 @@ Deno.serve(async req => {
     if(b.jugada!==true && b.pagado!==true) { skipped.push({ticket_number:n,reason:"Ya estaba reiniciada."}); continue; }
     const wheel=await db(`ruleta_resultados?boleta_id=eq.${n}&select=id,resultado,premio,estado,pagado,pagado_en,jugado_en&limit=10`);
     const wheelBefore=wheel.map((w:any)=>({id:w.id,resultado:w.resultado,premio:w.premio,estado:w.estado,pagado:w.pagado,pagado_en:w.pagado_en,jugado_en:w.jugado_en}));
-    // Devolver al inventario los resultados de ruleta vinculados a esta boleta.
+    const assignedResultId=Number(b.resultado?.wheel_assigned_result_id||0);
+    if(wheel.some((w:any)=>w.pagado===true)) {
+     skipped.push({ticket_number:n,reason:"El premio de la ruleta ya figura como pagado. No se puede restaurar."}); continue;
+    }
+    // Conserva reservado el resultado original; solo los giros extra vuelven al pozo general.
     if(wheel.length) {
-     await db(`ruleta_resultados?boleta_id=eq.${n}`,{method:"PATCH",body:JSON.stringify({estado:"DISPONIBLE",boleta_id:null,jugado_en:null,pagado:false,pagado_en:null}),headers:{Prefer:"return=minimal"}});
+     const bonusIds=wheel.filter((w:any)=>Number(w.id)!==assignedResultId).map((w:any)=>Number(w.id));
+     if(bonusIds.length) await db(`ruleta_resultados?id=in.(${bonusIds.join(",")})`,{method:"PATCH",body:JSON.stringify({estado:"DISPONIBLE",boleta_id:null,jugado_en:null,pagado:false,pagado_en:null}),headers:{Prefer:"return=minimal"}});
+     if(assignedResultId) await db(`ruleta_resultados?id=eq.${assignedResultId}&boleta_id=eq.${n}`,{method:"PATCH",body:JSON.stringify({estado:"DISPONIBLE",jugado_en:null,pagado:false,pagado_en:null}),headers:{Prefer:"return=minimal"}});
      const checkWheel=await db(`ruleta_resultados?id=in.(${wheel.map((w:any)=>Number(w.id)).join(",")})&select=id,estado,boleta_id,pagado`);
-     if(checkWheel.length!==wheel.length || checkWheel.some((w:any)=>String(w.estado||"").toUpperCase()!=="DISPONIBLE" || w.boleta_id!==null || w.pagado===true)) {
-      skipped.push({ticket_number:n,reason:"No se pudo liberar correctamente el resultado de la ruleta. No se reinició la boleta."}); continue;
+     if(checkWheel.length!==wheel.length || checkWheel.some((w:any)=>{const keep=assignedResultId>0&&Number(w.id)===assignedResultId;return String(w.estado||"").toUpperCase()!=="DISPONIBLE" || (keep?Number(w.boleta_id)!==n:w.boleta_id!==null) || w.pagado===true;})) {
+      skipped.push({ticket_number:n,reason:"No se pudo restaurar correctamente el resultado reservado de la ruleta. No se reinició la boleta."}); continue;
      }
     }
-    const upd=await rows(`boletas?id=eq.${n}`,{method:"PATCH",body:JSON.stringify({jugada:false,disponible:true,resultado:null,jugada_en:null,pagado:false,pagado_en:null})});
+    const restoredResult=assignedResultId>0?{wheel_assigned_result_id:assignedResultId}:null;
+    const upd=await rows(`boletas?id=eq.${n}`,{method:"PATCH",body:JSON.stringify({jugada:false,disponible:true,resultado:restoredResult,jugada_en:null,pagado:false,pagado_en:null})});
     if(!upd.length) { skipped.push({ticket_number:n,reason:"No se pudo reiniciar la boleta. Actualizá e intentá otra vez."}); continue; }
     await db(`jugadas?boleta_id=eq.${n}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
     await db("raspadita_admin_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_type:"ticket_restored",ticket_number:n,event_detail:{source:"admin_test_reset",previous:{jugada:b.jugada===true,pagado:b.pagado===true,pagado_en:b.pagado_en||null,jugada_en:b.jugada_en||null,resultado:b.resultado||null,tipo_premio:b.tipo_premio||null,premio:b.premio||0,roulette:wheelBefore},note:"Se reinició el estado de juego y pago; se conservó el premio original y la venta."}})});
