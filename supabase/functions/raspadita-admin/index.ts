@@ -160,16 +160,20 @@ Deno.serve(async req => {
     const key=String(row.resultado||"SIN RESULTADO")+"|"+Number(row.premio||0);
     const entry=summary.get(key)||{label,resultado:String(row.resultado||"SIN RESULTADO"),premio:Number(row.premio||0),total:0,utilizados:0,disponibles:0};
     entry.total++;
-    if(String(row.estado||"").toUpperCase()!=="DISPONIBLE" || (row.boleta_id!==null && row.boleta_id!==undefined)) entry.utilizados++; else entry.disponibles++;
+    if(String(row.estado||"").toUpperCase()!=="DISPONIBLE") entry.utilizados++;
+    else if(row.boleta_id!==null && row.boleta_id!==undefined) entry.reservados=(entry.reservados||0)+1;
+    else entry.disponibles++;
     summary.set(key,entry);
    }
-   const used=items.filter((r:any)=>String(r.estado||"").toUpperCase()!=="DISPONIBLE" || (r.boleta_id!==null && r.boleta_id!==undefined));
+   const used=items.filter((r:any)=>String(r.estado||"").toUpperCase()!=="DISPONIBLE");
+   const reserved=items.filter((r:any)=>String(r.estado||"").toUpperCase()==="DISPONIBLE"&&r.boleta_id!==null&&r.boleta_id!==undefined);
+   const available=items.filter((r:any)=>String(r.estado||"").toUpperCase()==="DISPONIBLE"&&(r.boleta_id===null||r.boleta_id===undefined));
    const paid=items.filter((r:any)=>r.pagado===true);
    const [assignments,sellers]=await Promise.all([db("raspadita_seller_assignments?select=ticket_number,seller_id"),db("raspadita_sellers?select=id,name")]);
    const sellerNames=new Map(sellers.map((s:any)=>[Number(s.id),s.name]));
    const sellerByTicket=new Map(assignments.map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))||"—"]));
    const details=items.map((r:any)=>({...r,seller_name:r.boleta_id!==null&&r.boleta_id!==undefined?(sellerByTicket.get(Number(r.boleta_id))||"—"):"—"}));
-   return json({ok:true,total:items.length,utilizados:used.length,disponibles:items.length-used.length,paid_count:paid.length,paid_amount:paid.reduce((s:number,r:any)=>s+Number(r.premio||0),0),premio_maximo:Math.max(0,...items.map((r:any)=>Number(r.premio||0))),resumen:Array.from(summary.values()).sort((a:any,b:any)=>a.premio-b.premio||a.resultado.localeCompare(b.resultado)),items:details});
+   return json({ok:true,total:items.length,utilizados:used.length,disponibles:available.length,reservados:reserved.length,paid_count:paid.length,paid_amount:paid.reduce((s:number,r:any)=>s+Number(r.premio||0),0),premio_maximo:Math.max(0,...items.map((r:any)=>Number(r.premio||0))),resumen:Array.from(summary.values()).sort((a:any,b:any)=>a.premio-b.premio||a.resultado.localeCompare(b.resultado)),items:details});
   }
   if(action==="summary") {
    const [boletas, sellers, assignments, remits, events, ticketLinks, retiredTickets] = await Promise.all([
