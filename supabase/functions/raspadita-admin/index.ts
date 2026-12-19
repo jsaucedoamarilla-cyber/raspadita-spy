@@ -207,11 +207,11 @@ Deno.serve(async req => {
    const [boletas,rouletteRows,paidAssignments,paidSellers]=await Promise.all([
     db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
     db("ruleta_resultados?select=boleta_id,estado&boleta_id=not.is.null"),
-    db("raspadita_seller_assignments?select=ticket_number,seller_id"),
-    db("raspadita_sellers?select=id,name")
+    db("raspadita_seller_assignments?select=ticket_number,seller_id,cycle_number"),
+    db("raspadita_sellers?select=id,name,current_cycle")
    ]);
-   const sellerNames=new Map(paidSellers.map((s:any)=>[Number(s.id),s.name]));
-   const sellerByTicket=new Map(paidAssignments.map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))||"—"]));
+   const sellerNames=new Map(paidSellers.map((s:any)=>[Number(s.id),s]));
+   const sellerByTicket=new Map(paidAssignments.filter((a:any)=>{const seller=sellerNames.get(Number(a.seller_id));return seller&&Number(a.cycle_number||1)===Number(seller.current_cycle||1);}).map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))?.name||"—"]));
    const tickets=boletas.map((b:any)=>{
     const label=String(b.tipo_premio||b.resultado?.prize_label||b.resultado?.prize_name||"");
     const normalized=label.toLowerCase().replace(/[_-]+/g," ").trim();
