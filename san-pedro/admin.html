@@ -245,7 +245,7 @@ $("refreshLiquidations").onclick=loadLiquidationHistory;$("liquidationSellerFilt
 if(session){setLogged(true);load()}else setLogged(false);
 setInterval(()=>{if(session && !$('dashboard').classList.contains('hidden'))refreshPlayTracking()},30000);
 let liveBusy=false;
-setInterval(async()=>{if(!session||$('dashboard').classList.contains('hidden')||document.hidden||liveBusy)return;if(document.querySelector('[data-confirm="yes"]'))return;liveBusy=true;try{state=await api('summary');render();}catch(e){if(/sesión/i.test(e.message)){session='';sessionStorage.removeItem('raspadita_admin_session');setLogged(false)}}finally{liveBusy=false}},15000);
+setInterval(async()=>{if(!session||$('dashboard').classList.contains('hidden')||document.hidden||liveBusy)return;if(document.querySelector('[data-confirm="yes"]'))return;liveBusy=true;try{state=await api('summary');render();await loadLiquidationHistory();}catch(e){if(/sesión/i.test(e.message)){session='';sessionStorage.removeItem('raspadita_admin_session');setLogged(false)}}finally{liveBusy=false}},15000);
 })();
 </script></body></html>
 <!-- Publicación actualizada para corregir acceso al panel. -->
