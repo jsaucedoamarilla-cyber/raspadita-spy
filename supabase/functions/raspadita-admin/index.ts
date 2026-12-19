@@ -200,7 +200,7 @@ Deno.serve(async req => {
     const label = amount > 0 ? "Gs. " + amount.toLocaleString("es-PY") : (isFree ? "BOLETA GRATIS" : (isWheel ? "PREMIO DE RULETA" : (isNone ? "SIN PREMIO" : String(b.tipo_premio || "SIN PREMIO").replace(/_/g," "))));
     return {ticket_number:Number(b.id), scratched:b.jugada===true, prize_label:label, prize_kind:isNone?"none":(isFree?"free":(isWheel?"wheel":(amount>0?"cash":"none"))), prize_amount:amount, claimed:b.pagado===true, result:b.resultado||null, scratched_at:b.jugada_en||null};
    });
-   return json({ok:true,tickets,sellers,assignments:currentAssignments,remittances:currentRemittances,events,ticket_links:ticketLinks,retired_tickets:retiredTickets,source:"boletas"});
+   return json({ok:true,tickets,sellers,assignments,remittances:remits,events,ticket_links:ticketLinks,retired_tickets:retiredTickets,source:"boletas"});
   }
   if(action==="play_tracking") {
    if(role!=="admin") return json({ok:false,error:"Solo el administrador puede ver el seguimiento global."},403);
