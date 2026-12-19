@@ -65,9 +65,9 @@ Deno.serve(async req => {
   if(action==="seller_summary") {
    if(role!=="seller"||!sellerId) return json({ok:false,error:"Esta opción es solo para una sesión de vendedora."},403);
    const [seller,assignments,remittances,links,tickets,wheels]=await Promise.all([
-    db(`raspadita_sellers?id=eq.${sellerId}&select=id,name,active`),
-    db(`raspadita_seller_assignments?seller_id=eq.${sellerId}&select=ticket_number,status,assigned_at,sold_at,sold_amount,note&order=ticket_number.asc`),
-    db(`raspadita_seller_remittances?seller_id=eq.${sellerId}&select=amount,note,received_at&order=received_at.desc`),
+    db(`raspadita_sellers?id=eq.${sellerId}&select=id,name,active,current_cycle`),
+    db(`raspadita_seller_assignments?seller_id=eq.${sellerId}&select=ticket_number,status,assigned_at,sold_at,sold_amount,note,cycle_number&order=ticket_number.asc`),
+    db(`raspadita_seller_remittances?seller_id=eq.${sellerId}&select=amount,note,received_at,cycle_number&order=received_at.desc`),
     db("raspadita_ticket_links?select=ticket_number,issued_at&order=ticket_number.asc"),
     db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado,jugada_en&order=id.asc"),
     db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,pagado,pagado_en&boleta_id=not.is.null&order=id.asc")
@@ -181,9 +181,9 @@ Deno.serve(async req => {
   if(action==="summary") {
    const [boletas, sellers, assignments, remits, events, ticketLinks, retiredTickets] = await Promise.all([
     db("boletas?select=id,jugada,tipo_premio,premio,pagado,resultado,jugada_en&order=id.asc"),
-    db("raspadita_sellers?select=id,name,phone,active,created_at&order=id.asc"),
-    db("raspadita_seller_assignments?select=id,ticket_number,seller_id,status,assigned_at,sold_at,sold_amount,note&order=ticket_number.asc"),
-    db("raspadita_seller_remittances?select=id,seller_id,amount,note,received_at&order=received_at.desc"),
+    db("raspadita_sellers?select=id,name,phone,active,created_at,current_cycle&order=id.asc"),
+    db("raspadita_seller_assignments?select=id,ticket_number,seller_id,status,assigned_at,sold_at,sold_amount,note,cycle_number&order=ticket_number.asc"),
+    db("raspadita_seller_remittances?select=id,seller_id,amount,note,received_at,cycle_number&order=received_at.desc"),
     db("raspadita_admin_events?select=id,event_type,ticket_number,event_detail,created_at&order=created_at.desc&limit=100"),
     db("raspadita_ticket_links?select=ticket_number,token&order=ticket_number.asc"),
     db("raspadita_retired_tickets?select=ticket_number,retired_at&order=ticket_number.asc")
@@ -327,9 +327,9 @@ Deno.serve(async req => {
   if(action==="report") {
    const sid=Number(body.seller_id); if(!sid) return json({ok:false,error:"Elegí una vendedora"},400);
    const [seller,assignments,remittances,tickets]=await Promise.all([
-    db(`raspadita_sellers?id=eq.${sid}&select=id,name,phone,active`),
-    db(`raspadita_seller_assignments?seller_id=eq.${sid}&select=ticket_number,status,assigned_at,sold_at,sold_amount,note&order=ticket_number.asc`),
-    db(`raspadita_seller_remittances?seller_id=eq.${sid}&select=amount,note,received_at&order=received_at.desc`),
+    db(`raspadita_sellers?id=eq.${sid}&select=id,name,phone,active,current_cycle`),
+    db(`raspadita_seller_assignments?seller_id=eq.${sid}&select=ticket_number,status,assigned_at,sold_at,sold_amount,note,cycle_number&order=ticket_number.asc`),
+    db(`raspadita_seller_remittances?seller_id=eq.${sid}&select=amount,note,received_at,cycle_number&order=received_at.desc`),
     db("raspadita_tickets?select=ticket_number,scratched,prize_label,prize_amount,prize_kind,claimed")
    ]);
    const cycle=Number(seller[0]?.current_cycle||1);
