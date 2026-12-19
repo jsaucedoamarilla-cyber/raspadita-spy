@@ -73,14 +73,17 @@ Deno.serve(async req => {
     db("ruleta_resultados?select=id,resultado,premio,estado,boleta_id,pagado,pagado_en&boleta_id=not.is.null&order=id.asc")
    ]);
    if(!seller.length||!seller[0].active) return json({ok:false,error:"La cuenta de vendedora está inactiva."},403);
-   const assignedNums=new Set(assignments.map((a:any)=>a.ticket_number));
+   const cycle=Number(seller[0]?.current_cycle||1);
+   const currentAssignments=assignments.filter((a:any)=>Number(a.cycle_number||1)===cycle);
+   const currentRemittances=remittances.filter((x:any)=>Number(x.cycle_number||1)===cycle);
+   const assignedNums=new Set(currentAssignments.map((a:any)=>a.ticket_number));
    const ownLinks=links.filter((x:any)=>assignedNums.has(x.ticket_number));
    const wheelByTicket=new Map(wheels.map((w:any)=>[Number(w.boleta_id),{wheel_id:Number(w.id),wheel_result:String(w.resultado||""),wheel_amount:Number(w.premio||0),wheel_paid:w.pagado===true,wheel_paid_at:w.pagado_en||null}]));
    const byNum=new Map(tickets.map((t:any)=>[Number(t.id),{ticket_number:Number(t.id),scratched:t.jugada===true,claimed:t.pagado===true,prize_label:Number(t.premio||t.resultado?.prize_amount||0)>0?("Gs. "+Number(t.premio||t.resultado?.prize_amount||0).toLocaleString("es-PY")):(String(t.tipo_premio||"").toUpperCase().includes("GRATIS")?"BOLETA GRATIS":(String(t.tipo_premio||"").toUpperCase().includes("RULETA")?"RULETA":"SIN PREMIO")),prize_amount:Number(t.premio||t.resultado?.prize_amount||0),prize_kind:Number(t.premio||t.resultado?.prize_amount||0)>0?"cash":"none",paid_at:t.pagado_en||null,wheel:wheelByTicket.get(Number(t.id))||null}]));
-   const sold=assignments.filter((a:any)=>a.status==="sold");
+   const sold=currentAssignments.filter((a:any)=>a.status==="sold");
    const revenue=sold.reduce((s:number,a:any)=>s+Number(a.sold_amount||5000),0);
-   const remitted=remittances.reduce((s:number,a:any)=>s+Number(a.amount),0);
-   return json({ok:true,seller:seller[0],assignments:assignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed,prize_label:t.prize_label,prize_amount:t.prize_amount,prize_kind:t.prize_kind,wheel:t.wheel}:null};}),remittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:assignments.length,ticket_links:ownLinks});
+   const remitted=currentRemittances.reduce((s:number,a:any)=>s+Number(a.amount),0);
+   return json({ok:true,seller:seller[0],cycle_number:cycle,assignments:currentAssignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed,prize_label:t.prize_label,prize_amount:t.prize_amount,prize_kind:t.prize_kind,wheel:t.wheel}:null};}),remittances:currentRemittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:currentAssignments.length,ticket_links:ownLinks});
   }
   if(role!=="admin" && !["seller_mark_sold","seller_issue_link","seller_mark_prize_paid","seller_mark_wheel_paid"].includes(action)) return json({ok:false,error:"No tenés permiso para esa operación."},403);
   if(action==="seller_issue_link") {
@@ -185,6 +188,9 @@ Deno.serve(async req => {
     db("raspadita_ticket_links?select=ticket_number,token&order=ticket_number.asc"),
     db("raspadita_retired_tickets?select=ticket_number,retired_at&order=ticket_number.asc")
    ]);
+   const cycleBySeller=new Map(sellers.map((x:any)=>[Number(x.id),Number(x.current_cycle||1)]));
+   const currentAssignments=assignments.filter((a:any)=>Number(a.cycle_number||1)===(cycleBySeller.get(Number(a.seller_id))||1));
+   const currentRemittances=remits.filter((x:any)=>Number(x.cycle_number||1)===(cycleBySeller.get(Number(x.seller_id))||1));
    const tickets = boletas.map((b:any) => {
     const amount = Number(b.premio || b.resultado?.prize_amount || 0);
     const rawKind = String(b.tipo_premio || b.resultado?.prize_kind || "").toLowerCase().replace(/[_-]+/g," ").trim();
@@ -194,7 +200,7 @@ Deno.serve(async req => {
     const label = amount > 0 ? "Gs. " + amount.toLocaleString("es-PY") : (isFree ? "BOLETA GRATIS" : (isWheel ? "PREMIO DE RULETA" : (isNone ? "SIN PREMIO" : String(b.tipo_premio || "SIN PREMIO").replace(/_/g," "))));
     return {ticket_number:Number(b.id), scratched:b.jugada===true, prize_label:label, prize_kind:isNone?"none":(isFree?"free":(isWheel?"wheel":(amount>0?"cash":"none"))), prize_amount:amount, claimed:b.pagado===true, result:b.resultado||null, scratched_at:b.jugada_en||null};
    });
-   return json({ok:true,tickets,sellers,assignments,remittances:remits,events,ticket_links:ticketLinks,retired_tickets:retiredTickets,source:"boletas"});
+   return json({ok:true,tickets,sellers,assignments:currentAssignments,remittances:currentRemittances,events,ticket_links:ticketLinks,retired_tickets:retiredTickets,source:"boletas"});
   }
   if(action==="play_tracking") {
    if(role!=="admin") return json({ok:false,error:"Solo el administrador puede ver el seguimiento global."},403);
@@ -326,12 +332,15 @@ Deno.serve(async req => {
     db(`raspadita_seller_remittances?seller_id=eq.${sid}&select=amount,note,received_at&order=received_at.desc`),
     db("raspadita_tickets?select=ticket_number,scratched,prize_label,prize_amount,prize_kind,claimed")
    ]);
+   const cycle=Number(seller[0]?.current_cycle||1);
+   const currentAssignments=assignments.filter((a:any)=>Number(a.cycle_number||1)===cycle);
+   const currentRemittances=remittances.filter((x:any)=>Number(x.cycle_number||1)===cycle);
    const byNum=new Map(tickets.map((t:any)=>[t.ticket_number,t]));
-   const sold=assignments.filter((a:any)=>a.status==="sold");
+   const sold=currentAssignments.filter((a:any)=>a.status==="sold");
    const revenue=sold.reduce((s:number,a:any)=>s+Number(a.sold_amount||5000),0);
-   const remitted=remittances.reduce((s:number,a:any)=>s+Number(a.amount),0);
-   const detail=assignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed}:null};});
-   return json({ok:true,seller:seller[0]||null,assignments:detail,remittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:assignments.length});
+   const remitted=currentRemittances.reduce((s:number,a:any)=>s+Number(a.amount),0);
+   const detail=currentAssignments.map((a:any)=>{const t=byNum.get(a.ticket_number); return {...a,ticket:t?{ticket_number:t.ticket_number,scratched:t.scratched,claimed:t.claimed}:null};});
+   return json({ok:true,seller:seller[0]||null,cycle_number:cycle,assignments:detail,remittances:currentRemittances,revenue,remitted,balance:revenue-remitted,sold_count:sold.length,assigned_count:currentAssignments.length});
   }
   return json({ok:false,error:"Acción no reconocida"},400);
  } catch(e) { console.error(e); return json({ok:false,error:"Error del servidor. Revisá conexión e intentá otra vez."},500); }
