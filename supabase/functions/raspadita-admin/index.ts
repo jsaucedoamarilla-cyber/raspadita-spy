@@ -172,9 +172,9 @@ Deno.serve(async req => {
    const reserved=items.filter((r:any)=>String(r.estado||"").toUpperCase()==="DISPONIBLE"&&r.boleta_id!==null&&r.boleta_id!==undefined);
    const available=items.filter((r:any)=>String(r.estado||"").toUpperCase()==="DISPONIBLE"&&(r.boleta_id===null||r.boleta_id===undefined));
    const paid=items.filter((r:any)=>r.pagado===true);
-   const [assignments,sellers]=await Promise.all([db("raspadita_seller_assignments?select=ticket_number,seller_id"),db("raspadita_sellers?select=id,name")]);
-   const sellerNames=new Map(sellers.map((s:any)=>[Number(s.id),s.name]));
-   const sellerByTicket=new Map(assignments.map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))||"—"]));
+   const [assignments,sellers]=await Promise.all([db("raspadita_seller_assignments?select=ticket_number,seller_id,cycle_number"),db("raspadita_sellers?select=id,name,current_cycle")]);
+   const sellerNames=new Map(sellers.map((s:any)=>[Number(s.id),s]));
+   const sellerByTicket=new Map(assignments.filter((a:any)=>{const seller=sellerNames.get(Number(a.seller_id));return seller&&Number(a.cycle_number||1)===Number(seller.current_cycle||1);}).map((a:any)=>[Number(a.ticket_number),sellerNames.get(Number(a.seller_id))?.name||"—"]));
    const details=items.map((r:any)=>({...r,seller_name:r.boleta_id!==null&&r.boleta_id!==undefined?(sellerByTicket.get(Number(r.boleta_id))||"—"):"—"}));
    return json({ok:true,total:items.length,utilizados:used.length,disponibles:available.length,reservados:reserved.length,paid_count:paid.length,paid_amount:paid.reduce((s:number,r:any)=>s+Number(r.premio||0),0),premio_maximo:Math.max(0,...items.map((r:any)=>Number(r.premio||0))),resumen:Array.from(summary.values()).sort((a:any,b:any)=>a.premio-b.premio||a.resultado.localeCompare(b.resultado)),items:details});
   }
