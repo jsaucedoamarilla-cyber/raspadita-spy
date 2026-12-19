@@ -253,7 +253,7 @@ Deno.serve(async req => {
    }
    return json({ok:true,restored,skipped});
   }
-  if(action==="create_seller") {
+  if(action==="close_seller_liquidation") { if(role!=="admin") return json({ok:false,error:"Solo el administrador puede cerrar liquidaciones."},403); const sid=Number(body.seller_id); if(!Number.isInteger(sid)||sid<1) return json({ok:false,error:"Vendedora inválida."},400); const result=await db("rpc/admin_close_raspadita_seller_cycle",{method:"POST",body:JSON.stringify({p_seller_id:sid})}); if(!result?.ok) return json({ok:false,error:result?.error||"No se pudo cerrar la liquidación."},409); return json(result); } if(action==="seller_liquidation_history") { if(role!=="admin") return json({ok:false,error:"Solo el administrador puede consultar el historial."},403); const sid=Number(body.seller_id||0); const filter=sid>0?`seller_id=eq.${sid}&`:""; const items=await db(`raspadita_seller_liquidations?${filter}select=id,seller_id,cycle_number,seller_name,assigned_count,sold_count,released_count,revenue,remitted,balance,prize_paid_count,prize_paid_amount,closed_at,snapshot&order=closed_at.desc`); return json({ok:true,liquidations:items}); } if(action==="create_seller") {
    const name=String(body.name||"").trim(), pin=String(body.pin||"").trim();
    if(!name) return json({ok:false,error:"Escribí el nombre de la vendedora"},400);
    if(!/^.{4,12}$/.test(pin)) return json({ok:false,error:"Creá un PIN de vendedora de 4 a 12 caracteres."},400);
