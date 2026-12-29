@@ -57,6 +57,14 @@
  <div class="tablewrap"><table><thead><tr><th>Boleta</th><th>Venta</th><th>Raspada</th><th>Premio de boleta</th><th>Pago boleta</th><th>Giros ruleta</th><th>Premio ruleta</th><th>Pago ruleta</th></tr></thead><tbody id="sellerPrizeDetailRows"><tr><td colspan="8">Elegí una vendedora para ver sus boletas.</td></tr></tbody></table></div>
  <p id="sellerPrizeUpdated" class="tiny"></p><p id="sellerPrizeError" class="notice error hidden"></p>
 </section>
+<section class="card" id="sellerExtraCountCard">
+ <div class="topline"><h2>🎁 Conteo de boletas gratis y ruletas para extra</h2><button id="refreshSellerExtra" class="secondary" type="button">Actualizar conteo</button></div>
+ <p class="tiny">Solo cuenta boletas que la vendedora ya vendió: boletas gratis que ya fueron raspadas y ruletas que ya se jugaron. Al cerrar, guarda el conteo anterior y comienza un período nuevo en cero. No modifica ventas, boletas ni premios.</p>
+ <div class="tablewrap"><table><thead><tr><th>Vendedora</th><th>Boletas gratis</th><th>Ruletas activadas</th><th>Acción</th></tr></thead><tbody id="sellerExtraRows"><tr><td colspan="4">Consultando conteos…</td></tr></tbody></table></div>
+ <h3 style="margin:16px 0 8px;color:var(--gold);font-size:15px">Conteos extra cerrados</h3>
+ <div class="tablewrap"><table><thead><tr><th>Vendedora</th><th>Período</th><th>Boletas gratis</th><th>Ruletas</th><th>Fecha de cierre</th></tr></thead><tbody id="sellerExtraHistoryRows"><tr><td colspan="5">Todavía no hay conteos cerrados.</td></tr></tbody></table></div>
+ <p id="sellerExtraUpdated" class="tiny"></p><p id="sellerExtraError" class="notice error hidden"></p>
+</section>
 <section class="card" id="liquidationHistoryCard"><div class="topline"><h2>📚 Historial de liquidaciones</h2><button id="refreshLiquidations" class="secondary" type="button">Actualizar historial</button></div><p class="tiny">Cada cierre queda guardado con sus ventas, rendiciones, premios y boletas del período. Los períodos anteriores no se mezclan con las cuentas nuevas.</p><label>Filtrar por vendedora</label><select id="liquidationSellerFilter"><option value="">Todas las vendedoras</option></select><div class="tablewrap"><table><thead><tr><th>Vendedora</th><th>Período</th><th>Fecha de cierre</th><th>Asignadas</th><th>Vendidas</th><th>Ventas</th><th>Rendido</th><th>Saldo</th><th>Premios pagados</th><th>Acción</th></tr></thead><tbody id="liquidationRows"><tr><td colspan="10">Consultando historial…</td></tr></tbody></table></div><div id="liquidationDetail" class="tiny"></div></section>
 
 <section class="card" id="cumulativeSellerCard"><div class="topline"><h2>🏆 Resumen acumulado por vendedora</h2><button id="downloadCumulative" class="secondary" type="button">Descargar resumen CSV</button></div><p class="tiny">Suma todas las liquidaciones cerradas más las ventas del período actual. La bonificación es una estimación de ₲1.000 por cada boleta vendida; no modifica las cuentas ni realiza pagos.</p><div class="tablewrap"><table><thead><tr><th>Vendedora</th><th>Períodos cerrados</th><th>Boletas vendidas total</th><th>Ventas</th><th>Rendido</th><th>Saldo</th><th>Extra estimado (₲1.000 c/u)</th></tr></thead><tbody id="cumulativeSellerRows"><tr><td colspan="7">Calculando acumulados…</td></tr></tbody></table></div><div id="cumulativeSellerUpdated" class="tiny"></div></section>
@@ -72,6 +80,7 @@ const END=SUPA+'/functions/v1/raspadita-admin';
 let session=sessionStorage.getItem('raspadita_admin_session')||'', state=null, report=null;
 let cumulativeSellerTotals=[];
 let sellerPrizeData=[], sellerPrizeDetailData=[];
+let sellerExtraData=[], sellerExtraHistory=[];
 const $=id=>document.getElementById(id);
 function msg(t,err=false){$('message').textContent=t;$('message').classList.remove('hidden','error');if(err)$('message').classList.add('error');window.scrollTo({top:0,behavior:'smooth'});}
 function money(n){return '₲ '+Number(n||0).toLocaleString('es-PY');}
@@ -109,6 +118,38 @@ async function refreshPlayTracking(){
  }
 }
 
+function renderSellerExtraCounts(){
+ $('sellerExtraRows').innerHTML=sellerExtraData.map(x=>{
+  const disabled=(Number(x.free_count||0)+Number(x.wheel_count||0))===0?'disabled':'';
+  return '<tr><td><strong>'+esc(x.seller_name)+'</strong><div class="tiny">'+(x.active?'Activa':'Inactiva')+' · Vendidas: '+Number(x.sold_count||0)+'</div></td><td><strong>'+Number(x.free_count||0)+'</strong></td><td><strong>'+Number(x.wheel_count||0)+'</strong></td><td><button class="secondary" data-close-extra-count="'+x.seller_id+'" data-seller-name="'+esc(x.seller_name)+'" data-free-count="'+Number(x.free_count||0)+'" data-wheel-count="'+Number(x.wheel_count||0)+'" '+disabled+'>Cerrar conteo</button></td></tr>';
+ }).join('')||'<tr><td colspan="4">Todavía no hay vendedoras con boletas vendidas.</td></tr>';
+ $('sellerExtraHistoryRows').innerHTML=sellerExtraHistory.map(x=>'<tr><td>'+esc(x.seller_name)+'</td><td>'+Number(x.period_number||0)+'</td><td>'+Number(x.free_count||0)+'</td><td>'+Number(x.wheel_count||0)+'</td><td>'+esc(date(x.closed_at))+'</td></tr>').join('')||'<tr><td colspan="5">Todavía no hay conteos cerrados.</td></tr>';
+ $('refreshSellerExtra').onclick=refreshSellerExtraCounts;
+ document.querySelectorAll('[data-close-extra-count]').forEach(b=>b.onclick=async()=>{
+  const id=Number(b.dataset.closeExtraCount),name=b.dataset.sellerName||'la vendedora';
+  const free=Number(b.dataset.freeCount||0),wheel=Number(b.dataset.wheelCount||0);
+  if(!confirm('¿Cerrar el conteo extra de '+name+'?\n\nBoletas gratis: '+free+'\nRuletas activadas: '+wheel+'\n\nSe guardará este resultado en el historial y el nuevo conteo empezará en 0. No se tocarán las ventas ni las boletas.'))return;
+  b.disabled=true;
+  try{
+   const z=await api('close_seller_extra_count',{seller_id:id});
+   msg('Conteo extra cerrado para '+name+'. Boletas gratis: '+Number(z.free_count||0)+' · Ruletas activadas: '+Number(z.wheel_count||0)+'. El período '+Number(z.next_period||0)+' comenzó en cero.');
+   await refreshSellerExtraCounts();
+  }catch(e){b.disabled=false;msg(e.message,true);}
+ });
+}
+async function refreshSellerExtraCounts(){
+ try{
+  const d=await api('seller_extra_summary');
+  sellerExtraData=d.sellers||[];
+  sellerExtraHistory=d.history||[];
+  renderSellerExtraCounts();
+  $('sellerExtraUpdated').textContent='Actualizado: '+new Date(d.updated_at||Date.now()).toLocaleString('es-PY')+'. Solo incluye vendedoras con boletas vendidas.';
+  $('sellerExtraError').classList.add('hidden');
+ }catch(e){
+  $('sellerExtraError').textContent='No se pudo cargar el conteo extra: '+e.message;
+  $('sellerExtraError').classList.remove('hidden');
+ }
+}
 function renderSellerPrizeSummary(){
  const selected=$('sellerPrizeFilter').value;
  const visible=sellerPrizeData.filter(x=>!selected||String(x.seller_id)===selected);
@@ -131,7 +172,7 @@ async function refreshSellerPrizeSummary(){
   $('sellerPrizeError').classList.add('hidden');
  }catch(e){$('sellerPrizeError').textContent='No se pudo cargar el control de premios: '+e.message;$('sellerPrizeError').classList.remove('hidden');}
 }
-async function load(){try{state=await api('summary');render();await loadLiquidationHistory();await loadWheelInventory();await refreshSellerPrizeSummary();$('message').classList.add('hidden');await refreshPlayTracking();}catch(e){if(/sesión/i.test(e.message)){session='';sessionStorage.removeItem('raspadita_admin_session');setLogged(false)}msg(e.message,true)}}
+async function load(){try{state=await api('summary');render();await loadLiquidationHistory();await loadWheelInventory();await refreshSellerPrizeSummary();await refreshSellerExtraCounts();$('message').classList.add('hidden');await refreshPlayTracking();}catch(e){if(/sesión/i.test(e.message)){session='';sessionStorage.removeItem('raspadita_admin_session');setLogged(false)}msg(e.message,true)}}
 async function loadWheelInventory(){
 try{const d=await api('wheel_inventory');renderAnticipatedWheelTickets(d.items||[]);const fmt=n=>'₲ '+Number(n||0).toLocaleString('es-PY');
 const allCashRows=(d.items||[]).filter(r=>Number(r.premio||0)>0).sort((a,b)=>Number(a.id)-Number(b.id));$('wheelCashRows').innerHTML=allCashRows.map(r=>{const reserved=String(r.estado||'').toUpperCase()==='DISPONIBLE'&&r.boleta_id!==null&&r.boleta_id!==undefined;const used=String(r.estado||'').toUpperCase()!=='DISPONIBLE';const status=used?'UTILIZADO':(reserved?'RESERVADO':'DISPONIBLE');return '<tr><td><strong>'+r.id+'</strong></td><td class="prize"><strong>'+fmt(r.premio)+'</strong></td><td><strong style="color:'+(used?'var(--red)':'var(--green)')+'">'+status+'</strong></td><td>'+(r.boleta_id??'—')+'</td></tr>'}).join('')||'<tr><td colspan="4">No hay premios en efectivo cargados.</td></tr>';const cashReserved=allCashRows.filter(r=>String(r.estado||'').toUpperCase()==='DISPONIBLE'&&r.boleta_id!==null&&r.boleta_id!==undefined);const cashAvailable=allCashRows.filter(r=>String(r.estado||'').toUpperCase()==='DISPONIBLE'&&(r.boleta_id===null||r.boleta_id===undefined));const cashUsed=allCashRows.filter(r=>String(r.estado||'').toUpperCase()!=='DISPONIBLE');const sumCash=rows=>rows.reduce((sum,r)=>sum+Number(r.premio||0),0);$('wheelCashStats').innerHTML=[['Premios reservados para boletas',cashReserved.length],['Importe reservado',fmt(sumCash(cashReserved))],['Premios libres para jugadas extra',cashAvailable.length],['Premios ya utilizados',cashUsed.length]].map(x=>'<div class="stat"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>').join('');
