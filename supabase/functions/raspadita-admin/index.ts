@@ -223,6 +223,118 @@ Deno.serve(async req => {
    const wheelCount=new Set(rouletteRows.filter((r:any)=>String(r.estado||"").toUpperCase()!=="DISPONIBLE").map((r:any)=>r.boleta_id).filter((id:any)=>id!==null&&id!==undefined)).size;
    return json({ok:true,tickets,wheel_count:wheelCount,source:"boletas",played_count:tickets.filter((t:any)=>t.scratched).length});
   }
+  if(action==="seller_prize_summary") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede consultar los premios por vendedora."},403);
+   const [sellers,assignments,boletas,wheelRows]=await Promise.all([
+    db("raspadita_sellers?select=id,name,active,current_cycle&order=name.asc"),
+    db("raspadita_seller_assignments?select=ticket_number,seller_id,status,cycle_number,assigned_at,sold_at,sold_amount&order=ticket_number.asc"),
+    db("boletas?select=id,jugada,tipo_premio,premio,pagado,pagado_en,resultado&order=id.asc"),
+    db("ruleta_resultados?select=id,boleta_id,resultado,premio,estado,pagado,pagado_en&boleta_id=not.is.null&order=id.asc")
+   ]);
+   const ticketById=new Map(boletas.map((b:any)=>[Number(b.id),b]));
+   const wheelsByTicket=new Map<number,any[]>();
+   for(const w of wheelRows) {
+    const n=Number(w.boleta_id);
+    const list=wheelsByTicket.get(n)||[];
+    list.push(w);
+    wheelsByTicket.set(n,list);
+   }
+   const result=[];
+   const details:any[]=[];
+   for(const seller of sellers) {
+    const sid=Number(seller.id), cycle=Number(seller.current_cycle||1);
+    const own=assignments.filter((a:any)=>Number(a.seller_id)===sid&&Number(a.cycle_number||1)===cycle);
+    const totals:any={seller_id:sid,seller_name:seller.name,active:seller.active===true,cycle_number:cycle,assigned:own.length,unscratched:0,unscratched_prizes:0,unscratched_cash:0,unscratched_cash_amount:0,unscratched_free:0,unscratched_wheel:0,scratched:0,scratched_cash:0,scratched_cash_amount:0,scratched_free:0,scratched_wheel:0,scratched_none:0,wheel_assigned:0,wheel_activated:0,wheel_spins:0,wheel_prize_count:0,wheel_prize_amount:0,wheel_paid_count:0,wheel_paid_amount:0,ticket_prizes_paid_count:0,ticket_prizes_paid_amount:0};
+    for(const a of own) {
+     const n=Number(a.ticket_number), b=ticketById.get(n), raw=String(b?.tipo_premio||b?.resultado?.prize_kind||b?.resultado?.prize_label||"").toLowerCase().replace(/[_-]+/g," ").trim();
+     const amount=Number(b?.premio||b?.resultado?.prize_amount||0);
+     const isFree=/gratis|gratuita|free/.test(raw)||(b?.resultado?.free_play===true);
+     const isWheel=raw.includes("ruleta")||b?.resultado?.roulette_activated===true||b?.resultado?.ruleta_activada===true;
+     const kind=amount>0?"cash":(isFree?"free":(isWheel?"wheel":"none"));
+     const scratched=b?.jugada===true;
+     const wheels=wheelsByTicket.get(n)||[];
+     if(kind==="wheel"||wheels.length) totals.wheel_assigned++;
+     const usedWheels=wheels.filter((w:any)=>String(w.estado||"").toUpperCase()!=="DISPONIBLE");
+     const wheelWins=usedWheels.filter((w:any)=>Number(w.premio||0)>0);
+     const wheelPaid=wheelWins.filter((w:any)=>w.pagado===true);
+     if(scratched) {
+      totals.scratched++;
+      if(kind==="cash") { totals.scratched_cash++; totals.scratched_cash_amount+=amount; if(b?.pagado===true){totals.ticket_prizes_paid_count++;totals.ticket_prizes_paid_amount+=amount;} }
+      else if(kind==="free") totals.scratched_free++;
+      else if(kind==="wheel") totals.scratched_wheel++;
+      else totals.scratched_none++;
+     } else {
+      totals.unscratched++;
+      if(kind!=="none") totals.unscratched_prizes++;
+      if(kind==="cash") { totals.unscratched_cash++; totals.unscratched_cash_amount+=amount; }
+      else if(kind==="free") totals.unscratched_free++;
+      else if(kind==="wheel") totals.unscratched_wheel++;
+     }
+     if(usedWheels.length) totals.wheel_activated++;
+     totals.wheel_spins+=usedWheels.length;
+     totals.wheel_prize_count+=wheelWins.length;
+     totals.wheel_prize_amount+=wheelWins.reduce((sum:number,w:any)=>sum+Number(w.premio||0),0);
+     totals.wheel_paid_count+=wheelPaid.length;
+     totals.wheel_paid_amount+=wheelPaid.reduce((sum:number,w:any)=>sum+Number(w.premio||0),0);
+     details.push({seller_id:sid,seller_name:seller.name,ticket_number:n,sale_status:a.status,scratched,prize_kind:kind,prize_label:amount>0?"Gs. "+amount.toLocaleString("es-PY"):(kind==="free"?"BOLETA GRATIS":(kind==="wheel"?"RULETA":"SIN PREMIO")),prize_amount:amount,ticket_prize_paid:b?.pagado===true,wheel_assigned:kind==="wheel"||wheels.length>0,wheel_spins:usedWheels.length,wheel_prize_amount:wheelWins.reduce((sum:number,w:any)=>sum+Number(w.premio||0),0),wheel_paid_amount:wheelPaid.reduce((sum:number,w:any)=>sum+Number(w.premio||0),0),wheel_paid_count:wheelPaid.length});
+    }
+    result.push(totals);
+   }
+   return json({ok:true,sellers:result,details,updated_at:new Date().toISOString()});
+  }
+  if(action==="seller_extra_summary") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede consultar el conteo extra."},403);
+   const [sellers,periods,assignments,boletas,wheelRows]=await Promise.all([
+    db("raspadita_sellers?select=id,name,active,created_at&order=name.asc"),
+    db("raspadita_seller_extra_periods?select=id,seller_id,seller_name,period_number,started_at,closed_at,free_count,wheel_count&order=seller_id.asc,period_number.asc"),
+    db("raspadita_seller_assignments?select=seller_id,ticket_number,status,sold_at&order=ticket_number.asc"),
+    db("boletas?select=id,jugada,tipo_premio,jugada_en,resultado&order=id.asc"),
+    db("ruleta_resultados?select=id,boleta_id,estado,jugado_en&boleta_id=not.is.null&order=id.asc")
+   ]);
+   const openBySeller=new Map(periods.filter((p:any)=>!p.closed_at).map((p:any)=>[Number(p.seller_id),p]));
+   const soldSellerByTicket=new Map<number,number>();
+   const soldCountBySeller=new Map<number,number>();
+   for(const a of assignments) if(a.status==="sold") {
+    const sid=Number(a.seller_id), n=Number(a.ticket_number);
+    soldSellerByTicket.set(n,sid);
+    soldCountBySeller.set(sid,(soldCountBySeller.get(sid)||0)+1);
+   }
+   const ticketById=new Map(boletas.map((b:any)=>[Number(b.id),b]));
+   const freeBySeller=new Map<number,Set<number>>();
+   const wheelBySeller=new Map<number,Set<number>>();
+   for(const [n,sid] of soldSellerByTicket) {
+    const b=ticketById.get(n), p=openBySeller.get(sid);
+    if(!b||!p||b.jugada!==true) continue;
+    const raw=String(b.tipo_premio||b.resultado?.prize_kind||b.resultado?.prize_label||"").toLowerCase();
+    const playedAt=b.jugada_en?Date.parse(b.jugada_en):0;
+    const started=Date.parse(p.started_at);
+    if((/gratis|gratuita|free/.test(raw)||b.resultado?.free_play===true)&&playedAt>=started) {
+     const set=freeBySeller.get(sid)||new Set<number>(); set.add(n); freeBySeller.set(sid,set);
+    }
+   }
+   for(const w of wheelRows) {
+    const n=Number(w.boleta_id),sid=soldSellerByTicket.get(n),p=sid?openBySeller.get(sid):null;
+    if(!sid||!p||String(w.estado||"").toUpperCase()!=="JUGADO") continue;
+    const playedAt=w.jugado_en?Date.parse(w.jugado_en):0;
+    if(playedAt>=Date.parse(p.started_at)) {
+     const set=wheelBySeller.get(sid)||new Set<number>(); set.add(n); wheelBySeller.set(sid,set);
+    }
+   }
+   const rowsOut=sellers.filter((s:any)=>(soldCountBySeller.get(Number(s.id))||0)>0).map((s:any)=>{
+    const sid=Number(s.id),p=openBySeller.get(sid);
+    return {seller_id:sid,seller_name:s.name,active:s.active===true,sold_count:soldCountBySeller.get(sid)||0,period_number:Number(p?.period_number||1),free_count:freeBySeller.get(sid)?.size||0,wheel_count:wheelBySeller.get(sid)?.size||0};
+   });
+   const history=periods.filter((p:any)=>!!p.closed_at).map((p:any)=>({seller_id:Number(p.seller_id),seller_name:p.seller_name,period_number:Number(p.period_number),free_count:Number(p.free_count||0),wheel_count:Number(p.wheel_count||0),closed_at:p.closed_at})).sort((a:any,b:any)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));
+   return json({ok:true,sellers:rowsOut,history,updated_at:new Date().toISOString()});
+  }
+  if(action==="close_seller_extra_count") {
+   if(role!=="admin") return json({ok:false,error:"Solo el administrador puede cerrar el conteo extra."},403);
+   const sid=Number(body.seller_id);
+   if(!Number.isInteger(sid)||sid<1) return json({ok:false,error:"Vendedora inválida."},400);
+   const result=await db("rpc/admin_close_raspadita_seller_extra_period",{method:"POST",body:JSON.stringify({p_seller_id:sid})});
+   if(!result?.ok) return json({ok:false,error:result?.error||"No se pudo cerrar el conteo extra."},409);
+   return json(result);
+  }
   if(action==="restore_tickets") {
    if(role!=="admin") return json({ok:false,error:"Solo el administrador puede restaurar boletas."},403);
    const raw=Array.isArray(body.ticket_numbers)?body.ticket_numbers:[body.ticket_number];
